@@ -1,0 +1,170 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import com.example.data.model.BlockedUserEntity
+import com.example.data.model.ConversationEntity
+import com.example.data.model.ConversationMemberEntity
+import com.example.data.model.MessageEntity
+import com.example.data.model.MessageReactionEntity
+import com.example.data.model.UserEntity
+import com.example.data.model.UserReportEntity
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ChatVibeDao {
+
+    // Users
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertUser(user: UserEntity)
+
+    @Update
+    suspend fun updateUser(user: UserEntity)
+
+    @Query("SELECT * FROM users WHERE id = :userId LIMIT 1")
+    fun observeUserById(userId: String): Flow<UserEntity?>
+
+    @Query("SELECT * FROM users WHERE id = :userId LIMIT 1")
+    suspend fun getUserById(userId: String): UserEntity?
+
+    @Query("SELECT * FROM users WHERE LOWER(email) = LOWER(:email) LIMIT 1")
+    suspend fun getUserByEmail(email: String): UserEntity?
+
+    @Query("SELECT * FROM users WHERE LOWER(username) = LOWER(:username) LIMIT 1")
+    suspend fun getUserByUsername(username: String): UserEntity?
+
+    @Query("SELECT * FROM users ORDER BY displayName ASC")
+    fun observeAllUsers(): Flow<List<UserEntity>>
+
+    @Query("UPDATE users SET isOnline = :online, lastSeenMs = :timestampMs WHERE id = :userId")
+    suspend fun updatePresence(userId: String, online: Boolean, timestampMs: Long)
+
+    @Query("UPDATE users SET passwordHash = :hash, passwordSalt = :salt WHERE id = :userId")
+    suspend fun updatePassword(userId: String, hash: String, salt: String)
+
+    @Query("UPDATE users SET displayName = :displayName, bio = :bio, photoUri = :photoUri WHERE id = :userId")
+    suspend fun updateProfile(userId: String, displayName: String, bio: String, photoUri: String?)
+
+    // Conversations
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertConversation(conversation: ConversationEntity)
+
+    @Query("SELECT * FROM conversations WHERE id = :conversationId LIMIT 1")
+    fun observeConversation(conversationId: String): Flow<ConversationEntity?>
+
+    @Query("SELECT * FROM conversations WHERE id = :conversationId LIMIT 1")
+    suspend fun getConversationById(conversationId: String): ConversationEntity?
+
+    @Query(
+        """
+        SELECT c.* FROM conversations c
+        INNER JOIN conversation_members cm ON c.id = cm.conversationId
+        WHERE cm.userId = :userId
+        ORDER BY c.lastMessageTimestampMs DESC
+        """
+    )
+    fun observeConversationsForUser(userId: String): Flow<List<ConversationEntity>>
+
+    @Query(
+        """
+        UPDATE conversations
+        SET lastMessagePreview = :preview, lastMessageTimestampMs = :timestampMs, updatedAtMs = :timestampMs
+        WHERE id = :conversationId
+        """
+    )
+    suspend fun updateConversationPreview(conversationId: String, preview: String, timestampMs: Long)
+
+    @Query("UPDATE conversations SET groupName = :name, groupDescription = :description, groupPhotoUri = :photoUri, updatedAtMs = :updatedAtMs WHERE id = :conversationId")
+    suspend fun updateGroupInfo(conversationId: String, name: String, description: String, photoUri: String?, updatedAtMs: Long)
+
+    @Query("DELETE FROM conversations WHERE id = :conversationId")
+    suspend fun deleteConversation(conversationId: String)
+
+    // Members
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMember(member: ConversationMemberEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMembers(members: List<ConversationMemberEntity>)
+
+    @Query("DELETE FROM conversation_members WHERE conversationId = :conversationId AND userId = :userId")
+    suspend fun removeMember(conversationId: String, userId: String)
+
+    @Query("SELECT * FROM conversation_members WHERE conversationId = :conversationId")
+    fun observeMembersForConversation(conversationId: String): Flow<List<ConversationMemberEntity>>
+
+    @Query("SELECT * FROM conversation_members")
+    fun observeAllMembers(): Flow<List<ConversationMemberEntity>>
+
+    @Query("SELECT * FROM conversation_members WHERE conversationId = :conversationId")
+    suspend fun getMembersForConversation(conversationId: String): List<ConversationMemberEntity>
+
+    @Query("UPDATE conversation_members SET typingUntilMs = :typingUntilMs WHERE conversationId = :conversationId AND userId = :userId")
+    suspend fun updateTypingStatus(conversationId: String, userId: String, typingUntilMs: Long)
+
+    // Messages
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMessage(message: MessageEntity)
+
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY timestampMs ASC")
+    fun observeMessages(conversationId: String): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE id = :messageId LIMIT 1")
+    suspend fun getMessageById(messageId: String): MessageEntity?
+
+    @Query("UPDATE messages SET textContent = :newText, isEdited = 1, editedAtMs = :editedAtMs WHERE id = :messageId AND senderId = :senderId")
+    suspend fun editOwnMessage(messageId: String, senderId: String, newText: String, editedAtMs: Long): Int
+
+    @Query("UPDATE messages SET textContent = '', mediaUri = NULL, stickerLabel = NULL, isDeleted = 1, editedAtMs = :deletedAtMs WHERE id = :messageId AND senderId = :senderId")
+    suspend fun softDeleteOwnMessage(messageId: String, senderId: String, deletedAtMs: Long): Int
+
+    @Query("UPDATE messages SET status = :status WHERE conversationId = :conversationId AND senderId != :readerUserId AND status != 'READ'")
+    suspend fun markMessagesRead(conversationId: String, readerUserId: String, status: String)
+
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND isDeleted = 0 AND LOWER(textContent) LIKE '%' || LOWER(:query) || '%' ORDER BY timestampMs DESC")
+    suspend fun searchMessagesInConversation(conversationId: String, query: String): List<MessageEntity>
+
+    @Query("DELETE FROM messages WHERE conversationId = :conversationId")
+    suspend fun deleteMessagesForConversation(conversationId: String)
+
+    // Reactions
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertReaction(reaction: MessageReactionEntity)
+
+    @Query("DELETE FROM message_reactions WHERE messageId = :messageId AND userId = :userId")
+    suspend fun deleteReaction(messageId: String, userId: String)
+
+    @Query("SELECT * FROM message_reactions WHERE messageId = :messageId AND userId = :userId LIMIT 1")
+    suspend fun getReaction(messageId: String, userId: String): MessageReactionEntity?
+
+    @Query(
+        """
+        SELECT r.* FROM message_reactions r
+        INNER JOIN messages m ON r.messageId = m.id
+        WHERE m.conversationId = :conversationId
+        """
+    )
+    fun observeReactionsForConversation(conversationId: String): Flow<List<MessageReactionEntity>>
+
+    // Blocking & Reporting
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun blockUser(block: BlockedUserEntity)
+
+    @Query("DELETE FROM blocked_users WHERE blockerUserId = :blockerId AND blockedUserId = :blockedId")
+    suspend fun unblockUser(blockerId: String, blockedId: String)
+
+    @Query("SELECT * FROM blocked_users WHERE blockerUserId = :blockerId ORDER BY createdAtMs DESC")
+    fun observeBlockedUsers(blockerId: String): Flow<List<BlockedUserEntity>>
+
+    @Query("SELECT COUNT(*) FROM blocked_users WHERE (blockerUserId = :userA AND blockedUserId = :userB) OR (blockerUserId = :userB AND blockedUserId = :userA)")
+    suspend fun isBlockBetween(userA: String, userB: String): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertReport(report: UserReportEntity)
+
+    @Query("SELECT * FROM user_reports WHERE reporterUserId = :reporterId ORDER BY createdAtMs DESC")
+    fun observeReportsByUser(reporterId: String): Flow<List<UserReportEntity>>
+}

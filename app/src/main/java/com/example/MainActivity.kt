@@ -1,0 +1,395 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.ui.i18n.LocalStrings
+import com.example.ui.i18n.stringsFor
+import com.example.ui.screens.AppLockOverlay
+import com.example.ui.screens.FontStoreScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.HomeTab
+import com.example.ui.screens.IndividualChatScreen
+import com.example.ui.screens.LoginScreen
+import com.example.ui.screens.PrivacySecurityScreen
+import com.example.ui.screens.ProfileScreenContent
+import com.example.ui.screens.RegisterScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SplashScreen
+import com.example.ui.screens.ThemeStoreScreen
+import com.example.ui.screens.WelcomeScreen
+import com.example.ui.theme.ChatVibeTheme
+import com.example.viewmodel.ChatVibeViewModel
+import java.net.URLDecoder
+import java.net.URLEncoder
+
+object ChatVibeRoutes {
+    const val SPLASH = "splash"
+    const val WELCOME = "welcome"
+    const val LOGIN = "login"
+    const val REGISTER = "register"
+    const val HOME = "home"
+    const val CHAT = "chat/{conversationId}"
+    const val THEME_STORE = "theme_store"
+    const val FONT_STORE = "font_store"
+    const val SETTINGS = "settings"
+    const val PRIVACY = "privacy"
+
+    fun chatRoute(conversationId: String): String =
+        "chat/${URLEncoder.encode(conversationId, "UTF-8")}"
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            ChatVibeRootApp()
+        }
+    }
+}
+
+@Composable
+fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
+    val language by viewModel.appLanguage.collectAsStateWithLifecycle()
+    val customization by viewModel.customization.collectAsStateWithLifecycle()
+    val privacy by viewModel.privacySettings.collectAsStateWithLifecycle()
+    val notifications by viewModel.notificationSettings.collectAsStateWithLifecycle()
+    val currentUserId by viewModel.currentUserId.collectAsStateWithLifecycle()
+    val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
+    val allAccounts by viewModel.allAccounts.collectAsStateWithLifecycle()
+    val conversations by viewModel.conversations.collectAsStateWithLifecycle()
+    val blockedUsers by viewModel.blockedUsers.collectAsStateWithLifecycle()
+    val reports by viewModel.submittedReports.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val isUnlocked by viewModel.isUnlocked.collectAsStateWithLifecycle()
+
+    val strings = remember(language) { stringsFor(language) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    var selectedHomeTab by remember { mutableStateOf(HomeTab.CHATS) }
+    var showSetupInfoDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        viewModel.toastMessage.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    CompositionLocalProvider(LocalStrings provides strings) {
+        ChatVibeTheme(customization = customization) {
+            val navController = rememberNavController()
+
+            Box(modifier = Modifier.fillMaxSize()) {
+                NavHost(
+                    navController = navController,
+                    startDestination = ChatVibeRoutes.SPLASH,
+                    enterTransition = {
+                        slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(240)) + fadeIn(tween(200))
+                    },
+                    exitTransition = { fadeOut(tween(180)) },
+                    popEnterTransition = { fadeIn(tween(200)) },
+                    popExitTransition = {
+                        slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(240)) + fadeOut(tween(180))
+                    }
+                ) {
+                    composable(ChatVibeRoutes.SPLASH) {
+                        SplashScreen(
+                            onFinished = {
+                                val target = if (!currentUserId.isNullOrBlank()) ChatVibeRoutes.HOME else ChatVibeRoutes.WELCOME
+                                navController.navigate(target) {
+                                    popUpTo(ChatVibeRoutes.SPLASH) { inclusive = true }
+                                }
+                            }
+                        )
+                    }
+
+                    composable(ChatVibeRoutes.WELCOME) {
+                        WelcomeScreen(
+                            language = language,
+                            onSelectLanguage = viewModel::setLanguage,
+                            onGetStarted = { navController.navigate(ChatVibeRoutes.REGISTER) },
+                            onSignIn = { navController.navigate(ChatVibeRoutes.LOGIN) }
+                        )
+                    }
+
+                    composable(ChatVibeRoutes.LOGIN) {
+                        LoginScreen(
+                            isBusy = isBusy,
+                            onBack = { navController.popBackStack() },
+                            onNavigateRegister = {
+                                navController.navigate(ChatVibeRoutes.REGISTER) {
+                                    popUpTo(ChatVibeRoutes.LOGIN) { inclusive = true }
+                                }
+                            },
+                            onLogin = { identifier, password, onError ->
+                                viewModel.login(
+                                    emailOrUsername = identifier,
+                                    password = password,
+                                    onSuccess = {
+                                        selectedHomeTab = HomeTab.CHATS
+                                        navController.navigate(ChatVibeRoutes.HOME) {
+                                            popUpTo(0) { inclusive = true }
+                                        }
+                                    },
+                                    onError = onError
+                                )
+                            },
+                            onResetPassword = { email, newPass, onOk, onErr ->
+                                viewModel.resetPassword(email, newPass, onOk, onErr)
+                            }
+                        )
+                    }
+
+                    composable(ChatVibeRoutes.REGISTER) {
+                        RegisterScreen(
+                            isBusy = isBusy,
+                            onBack = { navController.popBackStack() },
+                            onNavigateLogin = {
+                                navController.navigate(ChatVibeRoutes.LOGIN) {
+                                    popUpTo(ChatVibeRoutes.REGISTER) { inclusive = true }
+                                }
+                            },
+                            onCheckUsername = viewModel::checkUsernameAvailable,
+                            onRegister = { email, username, name, bio, password, photoUri, onError ->
+                                viewModel.register(
+                                    email = email,
+                                    username = username,
+                                    displayName = name,
+                                    bio = bio,
+                                    password = password,
+                                    photoUri = photoUri,
+                                    onSuccess = {
+                                        selectedHomeTab = HomeTab.CHATS
+                                        navController.navigate(ChatVibeRoutes.HOME) {
+                                            popUpTo(0) { inclusive = true }
+                                        }
+                                    },
+                                    onError = onError
+                                )
+                            }
+                        )
+                    }
+
+                    composable(ChatVibeRoutes.HOME) {
+                        HomeScreen(
+                            currentUser = currentUser,
+                            conversations = conversations,
+                            allUsers = allAccounts,
+                            privacySettings = privacy,
+                            selectedTab = selectedHomeTab,
+                            onSelectTab = { selectedHomeTab = it },
+                            onOpenChat = { convId ->
+                                navController.navigate(ChatVibeRoutes.chatRoute(convId))
+                            },
+                            onOpenDirectChat = { targetId ->
+                                viewModel.openDirectChat(targetId) { convId ->
+                                    navController.navigate(ChatVibeRoutes.chatRoute(convId))
+                                }
+                            },
+                            onCreateGroup = { name, desc, memberIds, photoUri ->
+                                viewModel.createGroup(name, desc, memberIds, photoUri) { convId ->
+                                    navController.navigate(ChatVibeRoutes.chatRoute(convId))
+                                }
+                            },
+                            onOpenThemeStore = { navController.navigate(ChatVibeRoutes.THEME_STORE) },
+                            onOpenFontStore = { navController.navigate(ChatVibeRoutes.FONT_STORE) },
+                            onOpenSettings = { navController.navigate(ChatVibeRoutes.SETTINGS) },
+                            onOpenPrivacy = { navController.navigate(ChatVibeRoutes.PRIVACY) },
+                            onOpenSetupInfo = { showSetupInfoDialog = true },
+                            profileTabContent = {
+                                ProfileScreenContent(
+                                    user = currentUser,
+                                    accounts = allAccounts,
+                                    onUpdateProfile = { name, bio, uri ->
+                                        viewModel.updateProfile(name, bio, uri)
+                                    },
+                                    onSwitchAccount = { uid ->
+                                        viewModel.switchAccount(uid)
+                                        selectedHomeTab = HomeTab.CHATS
+                                    },
+                                    onRegisterAnother = {
+                                        navController.navigate(ChatVibeRoutes.REGISTER)
+                                    },
+                                    onOpenThemeStore = { navController.navigate(ChatVibeRoutes.THEME_STORE) },
+                                    onOpenFontStore = { navController.navigate(ChatVibeRoutes.FONT_STORE) },
+                                    onOpenSettings = { navController.navigate(ChatVibeRoutes.SETTINGS) },
+                                    onOpenPrivacy = { navController.navigate(ChatVibeRoutes.PRIVACY) },
+                                    onLogout = {
+                                        viewModel.logout {
+                                            navController.navigate(ChatVibeRoutes.WELCOME) {
+                                                popUpTo(0) { inclusive = true }
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        )
+                    }
+
+                    composable(
+                        route = ChatVibeRoutes.CHAT,
+                        arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
+                    ) { entry ->
+                        val rawId = entry.arguments?.getString("conversationId").orEmpty()
+                        val conversationId = remember(rawId) {
+                            runCatching { URLDecoder.decode(rawId, "UTF-8") }.getOrDefault(rawId)
+                        }
+                        val conversation by remember(conversationId) {
+                            viewModel.observeConversation(conversationId)
+                        }.collectAsStateWithLifecycle(initialValue = null)
+                        val members by remember(conversationId) {
+                            viewModel.observeConversationMembers(conversationId)
+                        }.collectAsStateWithLifecycle(initialValue = emptyList())
+                        val messages by remember(conversationId, currentUserId) {
+                            viewModel.observeMessages(conversationId)
+                        }.collectAsStateWithLifecycle(initialValue = emptyList())
+                        val isBlocked by remember(conversationId) {
+                            viewModel.observeIsConversationBlocked(conversationId)
+                        }.collectAsStateWithLifecycle(initialValue = false)
+
+                        IndividualChatScreen(
+                            conversationId = conversationId,
+                            currentUserId = currentUserId.orEmpty(),
+                            conversation = conversation,
+                            members = members,
+                            allUsers = allAccounts,
+                            messages = messages,
+                            isBlocked = isBlocked,
+                            privacySettings = privacy,
+                            onBack = { navController.popBackStack() },
+                            onMarkRead = { viewModel.markConversationRead(conversationId) },
+                            onTypingChange = { typing -> viewModel.setTyping(conversationId, typing) },
+                            onSendMessage = { type, text, uri, localPath, audioMs, sticker, replyTo ->
+                                viewModel.sendMessage(conversationId, type, text, uri, localPath, audioMs, sticker, replyTo)
+                            },
+                            onEditMessage = viewModel::editMessage,
+                            onDeleteMessage = viewModel::deleteMessage,
+                            onToggleReaction = viewModel::toggleReaction,
+                            onBlockUser = viewModel::blockUser,
+                            onUnblockUser = viewModel::unblockUser,
+                            onReportUser = { targetId, reason, details ->
+                                viewModel.reportUser(targetId, conversationId, reason, details, strings.reportSubmitted)
+                            },
+                            onAddGroupMember = { uid -> viewModel.addGroupMember(conversationId, uid) },
+                            onRemoveGroupMember = { uid -> viewModel.removeGroupMember(conversationId, uid) },
+                            onDeleteConversation = {
+                                viewModel.deleteConversation(conversationId) {
+                                    navController.popBackStack()
+                                }
+                            },
+                            onShowMessage = viewModel::emitToast
+                        )
+                    }
+
+                    composable(ChatVibeRoutes.THEME_STORE) {
+                        ThemeStoreScreen(
+                            language = language,
+                            currentPrefs = customization,
+                            onBack = { navController.popBackStack() },
+                            onSave = { updated ->
+                                viewModel.saveCustomization(updated, strings.themeSaved)
+                            },
+                            onReset = {
+                                viewModel.resetThemeToDefault(strings.themeSaved)
+                            }
+                        )
+                    }
+
+                    composable(ChatVibeRoutes.FONT_STORE) {
+                        FontStoreScreen(
+                            language = language,
+                            currentPrefs = customization,
+                            onBack = { navController.popBackStack() },
+                            onSave = { updated ->
+                                viewModel.saveCustomization(updated, strings.fontSaved)
+                            }
+                        )
+                    }
+
+                    composable(ChatVibeRoutes.SETTINGS) {
+                        SettingsScreen(
+                            language = language,
+                            notifications = notifications,
+                            onBack = { navController.popBackStack() },
+                            onLanguageChange = viewModel::setLanguage,
+                            onNotificationsChange = viewModel::updateNotifications,
+                            onOpenThemeStore = { navController.navigate(ChatVibeRoutes.THEME_STORE) },
+                            onOpenFontStore = { navController.navigate(ChatVibeRoutes.FONT_STORE) },
+                            onOpenPrivacy = { navController.navigate(ChatVibeRoutes.PRIVACY) },
+                            onOpenSetupInfo = { showSetupInfoDialog = true }
+                        )
+                    }
+
+                    composable(ChatVibeRoutes.PRIVACY) {
+                        PrivacySecurityScreen(
+                            privacy = privacy,
+                            blockedUsers = blockedUsers,
+                            reports = reports,
+                            onBack = { navController.popBackStack() },
+                            onUpdatePrivacy = viewModel::updatePrivacy,
+                            onSetAppLockPin = viewModel::setAppLockPin,
+                            onUnblockUser = viewModel::unblockUser
+                        )
+                    }
+                }
+
+                // App Lock Gate (when PIN enabled and signed in)
+                if (privacy.appLockEnabled && !currentUserId.isNullOrBlank() && !isUnlocked) {
+                    AppLockOverlay(onUnlockAttempt = viewModel::unlockWithPin)
+                }
+
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 12.dp)
+                )
+            }
+
+            if (showSetupInfoDialog) {
+                AlertDialog(
+                    onDismissRequest = { showSetupInfoDialog = false },
+                    title = { Text(strings.setupInfoTitle) },
+                    text = { Text(strings.setupInfoBody) },
+                    confirmButton = {
+                        TextButton(onClick = { showSetupInfoDialog = false }) {
+                            Text(strings.ok)
+                        }
+                    }
+                )
+            }
+        }
+    }
+}

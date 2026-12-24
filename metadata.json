@@ -1,0 +1,6 @@
+{
+  "name": "ChatVibe",
+  "description": "Your Chat, Your Vibe. Modern messaging app with 20+ themes, 10 fonts, groups, media sharing, and real-time chat in English and Hindi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,409 @@
+package com.example.viewmodel
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.ChatVibeDatabase
+import com.example.data.local.PreferencesRepository
+import com.example.data.model.AppLanguage
+import com.example.data.model.ChatCustomizationPrefs
+import com.example.data.model.ConversationEntity
+import com.example.data.model.ConversationListItem
+import com.example.data.model.ConversationMemberEntity
+import com.example.data.model.MessageEntity
+import com.example.data.model.MessageType
+import com.example.data.model.MessageUiItem
+import com.example.data.model.NotificationSettings
+import com.example.data.model.PrivacySettings
+import com.example.data.model.PublicUserProfile
+import com.example.data.model.UserReportEntity
+import com.example.data.repository.ChatRepository
+import com.example.data.security.PasswordHasher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ChatVibeViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val database = ChatVibeDatabase.getInstance(application)
+    private val prefsRepo = PreferencesRepository(application)
+    val chatRepo = ChatRepository(database.chatVibeDao(), application)
+
+    private val _toastMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val toastMessage: SharedFlow<String> = _toastMessage.asSharedFlow()
+
+    private val _isBusy = MutableStateFlow(false)
+    val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private val _isUnlocked = MutableStateFlow(false)
+    val isUnlocked: StateFlow<Boolean> = _isUnlocked.asStateFlow()
+
+    val appLanguage: StateFlow<AppLanguage> = prefsRepo.appLanguage
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AppLanguage.EN)
+
+    val customization: StateFlow<ChatCustomizationPrefs> = prefsRepo.customization
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), ChatCustomizationPrefs())
+
+    val privacySettings: StateFlow<PrivacySettings> = prefsRepo.privacySettings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), PrivacySettings())
+
+    val notificationSettings: StateFlow<NotificationSettings> = prefsRepo.notificationSettings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), NotificationSettings())
+
+    val currentUserId: StateFlow<String?> = prefsRepo.currentUserId
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val currentUser: StateFlow<PublicUserProfile?> = currentUserId
+        .flatMapLatest { uid ->
+            if (uid.isNullOrBlank()) flowOf(null) else chatRepo.observeCurrentUser(uid)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val allAccounts: StateFlow<List<PublicUserProfile>> = chatRepo.observeAccountsForSwitcher()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val conversations: StateFlow<List<ConversationListItem>> = currentUserId
+        .flatMapLatest { uid ->
+            if (uid.isNullOrBlank()) flowOf(emptyList()) else chatRepo.observeConversationsForUser(uid)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val blockedUsers: StateFlow<List<PublicUserProfile>> = currentUserId
+        .flatMapLatest { uid ->
+            if (uid.isNullOrBlank()) flowOf(emptyList()) else chatRepo.observeBlockedProfiles(uid)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val submittedReports: StateFlow<List<UserReportEntity>> = currentUserId
+        .flatMapLatest { uid ->
+            if (uid.isNullOrBlank()) flowOf(emptyList()) else chatRepo.observeReports(uid)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    fun unlockWithPin(pin: String): Boolean {
+        val hash = privacySettings.value.appLockPinHash ?: return true
+        val ok = PasswordHasher.hashPin(pin) == hash
+        if (ok) _isUnlocked.value = true
+        return ok
+    }
+
+    fun setAppLockPin(enabled: Boolean, pin: String?) {
+        viewModelScope.launch {
+            val current = privacySettings.value
+            val updated = if (!enabled) {
+                _isUnlocked.value = true
+                current.copy(appLockEnabled = false, appLockPinHash = null)
+            } else if (!pin.isNullOrBlank() && pin.length == 4) {
+                _isUnlocked.value = true
+                current.copy(appLockEnabled = true, appLockPinHash = PasswordHasher.hashPin(pin))
+            } else {
+                current
+            }
+            prefsRepo.updatePrivacy(updated)
+            _toastMessage.tryEmit(if (enabled) "App Lock PIN enabled" else "App Lock disabled")
+        }
+    }
+
+    fun setLanguage(language: AppLanguage) {
+        viewModelScope.launch { prefsRepo.setLanguage(language) }
+    }
+
+    fun saveCustomization(prefs: ChatCustomizationPrefs, toast: String? = null) {
+        viewModelScope.launch {
+            prefsRepo.saveCustomization(prefs)
+            if (toast != null) _toastMessage.tryEmit(toast)
+        }
+    }
+
+    fun resetThemeToDefault(toast: String) {
+        viewModelScope.launch {
+            prefsRepo.resetThemeToDefault()
+            _toastMessage.tryEmit(toast)
+        }
+    }
+
+    fun updatePrivacy(settings: PrivacySettings) {
+        viewModelScope.launch { prefsRepo.updatePrivacy(settings) }
+    }
+
+    fun updateNotifications(settings: NotificationSettings) {
+        viewModelScope.launch { prefsRepo.updateNotifications(settings) }
+    }
+
+    fun emitToast(message: String) {
+        _toastMessage.tryEmit(message)
+    }
+
+    suspend fun checkUsernameAvailable(username: String): Boolean =
+        chatRepo.isUsernameAvailable(username)
+
+    fun register(
+        email: String,
+        username: String,
+        displayName: String,
+        bio: String,
+        password: String,
+        photoUri: Uri?,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = chatRepo.registerUser(email, username, displayName, bio, password, photoUri)
+            _isBusy.value = false
+            result.onSuccess { profile ->
+                prefsRepo.setCurrentUserId(profile.id)
+                prefsRepo.setOnboardingSeen(true)
+                _isUnlocked.value = true
+                onSuccess()
+            }.onFailure { err ->
+                onError(err.message ?: "Registration failed.")
+            }
+        }
+    }
+
+    fun login(
+        emailOrUsername: String,
+        password: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = chatRepo.loginUser(emailOrUsername, password)
+            _isBusy.value = false
+            result.onSuccess { profile ->
+                prefsRepo.setCurrentUserId(profile.id)
+                prefsRepo.setOnboardingSeen(true)
+                _isUnlocked.value = true
+                onSuccess()
+            }.onFailure { err ->
+                onError(err.message ?: "Login failed.")
+            }
+        }
+    }
+
+    fun resetPassword(email: String, newPassword: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = chatRepo.resetPasswordLocal(email, newPassword)
+            _isBusy.value = false
+            result.onSuccess {
+                _toastMessage.tryEmit("Password updated successfully!")
+                onSuccess()
+            }.onFailure { err ->
+                onError(err.message ?: "Unable to reset password.")
+            }
+        }
+    }
+
+    fun switchAccount(userId: String) {
+        viewModelScope.launch {
+            val prev = currentUserId.value
+            if (prev != null) chatRepo.setUserPresence(prev, false)
+            chatRepo.setUserPresence(userId, true)
+            prefsRepo.setCurrentUserId(userId)
+            _toastMessage.tryEmit("Switched local account")
+        }
+    }
+
+    fun logout(onDone: () -> Unit) {
+        viewModelScope.launch {
+            val uid = currentUserId.value
+            if (uid != null) chatRepo.setUserPresence(uid, false)
+            prefsRepo.setCurrentUserId(null)
+            _isUnlocked.value = false
+            onDone()
+        }
+    }
+
+    fun updateProfile(displayName: String, bio: String, newPhotoUri: Uri?, onDone: () -> Unit = {}) {
+        val user = currentUser.value ?: return
+        viewModelScope.launch {
+            val res = chatRepo.updateProfile(user.id, displayName, bio, newPhotoUri, user.photoUri)
+            res.onSuccess {
+                _toastMessage.tryEmit("Profile updated")
+                onDone()
+            }.onFailure {
+                _toastMessage.tryEmit(it.message ?: "Could not update profile")
+            }
+        }
+    }
+
+    fun openDirectChat(targetUserId: String?, onReady: (String) -> Unit) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            val res = chatRepo.openOrCreateDirectChat(uid, targetUserId)
+            res.onSuccess(onReady)
+                .onFailure { _toastMessage.tryEmit(it.message ?: "Unable to open chat") }
+        }
+    }
+
+    fun createGroup(
+        name: String,
+        description: String,
+        memberIds: List<String>,
+        photoUri: Uri?,
+        onReady: (String) -> Unit
+    ) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            val res = chatRepo.createGroupChat(uid, name, description, memberIds, photoUri)
+            res.onSuccess(onReady)
+                .onFailure { _toastMessage.tryEmit(it.message ?: "Unable to create group") }
+        }
+    }
+
+    fun updateGroup(conversationId: String, name: String, description: String, newPhotoUri: Uri?, currentPhoto: String?) {
+        viewModelScope.launch {
+            val res = chatRepo.updateGroupDetails(conversationId, name, description, newPhotoUri, currentPhoto)
+            res.onSuccess { _toastMessage.tryEmit("Group updated") }
+                .onFailure { _toastMessage.tryEmit(it.message ?: "Failed to update group") }
+        }
+    }
+
+    fun addGroupMember(conversationId: String, userId: String) {
+        viewModelScope.launch {
+            chatRepo.addGroupMember(conversationId, userId)
+            _toastMessage.tryEmit("Member added")
+        }
+    }
+
+    fun removeGroupMember(conversationId: String, userId: String) {
+        viewModelScope.launch {
+            chatRepo.removeGroupMember(conversationId, userId)
+            _toastMessage.tryEmit("Member removed")
+        }
+    }
+
+    fun observeConversation(conversationId: String): Flow<ConversationEntity?> =
+        chatRepo.observeConversation(conversationId)
+
+    fun observeConversationMembers(conversationId: String): Flow<List<Pair<ConversationMemberEntity, PublicUserProfile>>> =
+        chatRepo.observeConversationMembers(conversationId)
+
+    fun observeMessages(conversationId: String): Flow<List<MessageUiItem>> {
+        val uid = currentUserId.value ?: return flowOf(emptyList())
+        return chatRepo.observeMessagesForConversation(conversationId, uid)
+    }
+
+    fun observeIsConversationBlocked(conversationId: String): Flow<Boolean> =
+        combine(
+            chatRepo.observeConversationMembers(conversationId),
+            blockedUsers,
+            currentUserId
+        ) { members, blocked, uid ->
+            if (uid == null) return@combine false
+            val other = members.firstOrNull { it.second.id != uid }?.second ?: return@combine false
+            blocked.any { it.id == other.id }
+        }
+
+    fun sendMessage(
+        conversationId: String,
+        type: MessageType,
+        text: String = "",
+        mediaUri: Uri? = null,
+        localMediaPath: String? = null,
+        audioDurationMs: Long = 0L,
+        stickerLabel: String? = null,
+        replyTo: MessageUiItem? = null
+    ) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            val res = chatRepo.sendMessage(
+                conversationId = conversationId,
+                senderId = uid,
+                type = type,
+                text = text,
+                sourceMediaUri = mediaUri,
+                localMediaPath = localMediaPath,
+                audioDurationMs = audioDurationMs,
+                stickerLabel = stickerLabel,
+                replyTo = replyTo
+            )
+            res.onFailure { _toastMessage.tryEmit(it.message ?: "Failed to send message") }
+        }
+    }
+
+    fun editMessage(messageId: String, newText: String) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            val res = chatRepo.editMessage(messageId, uid, newText)
+            res.onFailure { _toastMessage.tryEmit(it.message ?: "Failed to edit message") }
+        }
+    }
+
+    fun deleteMessage(messageId: String) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            val res = chatRepo.deleteMessage(messageId, uid)
+            res.onFailure { _toastMessage.tryEmit(it.message ?: "Failed to delete message") }
+        }
+    }
+
+    fun toggleReaction(messageId: String, emoji: String) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch { chatRepo.toggleReaction(messageId, uid, emoji) }
+    }
+
+    fun markConversationRead(conversationId: String) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            chatRepo.markConversationRead(conversationId, uid, privacySettings.value.readReceipts)
+        }
+    }
+
+    fun setTyping(conversationId: String, isTyping: Boolean) {
+        val uid = currentUserId.value ?: return
+        if (!privacySettings.value.typingIndicatorEnabled) return
+        viewModelScope.launch { chatRepo.setTyping(conversationId, uid, isTyping) }
+    }
+
+    suspend fun searchMessages(conversationId: String, query: String): List<MessageEntity> =
+        chatRepo.searchMessages(conversationId, query)
+
+    fun blockUser(targetUserId: String) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            chatRepo.blockUser(uid, targetUserId)
+            _toastMessage.tryEmit("User blocked")
+        }
+    }
+
+    fun unblockUser(targetUserId: String) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            chatRepo.unblockUser(uid, targetUserId)
+            _toastMessage.tryEmit("User unblocked")
+        }
+    }
+
+    fun reportUser(targetUserId: String, conversationId: String?, reason: String, details: String, toast: String) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            val res = chatRepo.reportUser(uid, targetUserId, conversationId, reason, details)
+            res.onSuccess { _toastMessage.tryEmit(toast) }
+                .onFailure { _toastMessage.tryEmit(it.message ?: "Report failed") }
+        }
+    }
+
+    fun deleteConversation(conversationId: String, onDone: () -> Unit) {
+        viewModelScope.launch {
+            chatRepo.deleteConversation(conversationId)
+            onDone()
+        }
+    }
+}

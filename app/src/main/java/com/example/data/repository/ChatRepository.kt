@@ -1,0 +1,624 @@
+package com.example.data.repository
+
+import android.content.Context
+import android.net.Uri
+import android.util.Patterns
+import com.example.data.local.ChatVibeDao
+import com.example.data.model.BlockedUserEntity
+import com.example.data.model.ConversationEntity
+import com.example.data.model.ConversationListItem
+import com.example.data.model.ConversationMemberEntity
+import com.example.data.model.DeliveryStatus
+import com.example.data.model.MessageEntity
+import com.example.data.model.MessageReactionEntity
+import com.example.data.model.MessageType
+import com.example.data.model.MessageUiItem
+import com.example.data.model.PublicUserProfile
+import com.example.data.model.UserEntity
+import com.example.data.model.UserReportEntity
+import com.example.data.model.toPublicProfile
+import com.example.data.security.PasswordHasher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+
+class ChatRepository(
+    private val dao: ChatVibeDao,
+    private val appContext: Context
+) {
+    private val usernameRegex = Regex("^[a-zA-Z0-9._]{3,24}$")
+
+    fun observeCurrentUser(userId: String): Flow<PublicUserProfile?> =
+        dao.observeUserById(userId).map { it?.toPublicProfile(includeEmail = true) }
+
+    fun observeAllUsers(): Flow<List<PublicUserProfile>> =
+        dao.observeAllUsers().map { users -> users.map { it.toPublicProfile(includeEmail = false) } }
+
+    fun observeAccountsForSwitcher(): Flow<List<PublicUserProfile>> =
+        dao.observeAllUsers().map { users -> users.map { it.toPublicProfile(includeEmail = true) } }
+
+    suspend fun isUsernameAvailable(username: String): Boolean {
+        val clean = username.trim().lowercase()
+        if (!usernameRegex.matches(clean)) return false
+        return dao.getUserByUsername(clean) == null
+    }
+
+    suspend fun registerUser(
+        email: String,
+        username: String,
+        displayName: String,
+        bio: String,
+        password: String,
+        photoSourceUri: Uri?
+    ): Result<PublicUserProfile> = withContext(Dispatchers.IO) {
+        try {
+            val cleanEmail = email.trim().lowercase()
+            val cleanUsername = username.trim().lowercase().removePrefix("@")
+            val cleanName = displayName.trim()
+            val cleanBio = bio.trim().take(160)
+
+            require(Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) { "Please enter a valid email address." }
+            require(usernameRegex.matches(cleanUsername)) { "Username must be 3-24 characters (letters, numbers, . or _)." }
+            require(cleanName.length in 2..40) { "Display name must be between 2 and 40 characters." }
+            require(password.length >= 6) { "Password must be at least 6 characters long." }
+
+            if (dao.getUserByEmail(cleanEmail) != null) {
+                return@withContext Result.failure(IllegalArgumentException("An account with this email already exists."))
+            }
+            if (dao.getUserByUsername(cleanUsername) != null) {
+                return@withContext Result.failure(IllegalArgumentException("This username is already taken."))
+            }
+
+            val userId = "usr_${UUID.randomUUID()}"
+            val savedPhotoPath = photoSourceUri?.let { copyMediaToInternal(it, "avatar_$userId") }
+            val salt = PasswordHasher.generateSalt()
+            val hash = PasswordHasher.hashSecret(password, salt)
+            val now = System.currentTimeMillis()
+
+            val entity = UserEntity(
+                id = userId,
+                email = cleanEmail,
+                username = cleanUsername,
+                displayName = cleanName,
+                bio = cleanBio,
+                photoUri = savedPhotoPath,
+                passwordHash = hash,
+                passwordSalt = salt,
+                isOnline = true,
+                lastSeenMs = now,
+                createdAtMs = now
+            )
+            dao.insertUser(entity)
+            Result.success(entity.toPublicProfile(includeEmail = true))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun loginUser(emailOrUsername: String, password: String): Result<PublicUserProfile> =
+        withContext(Dispatchers.IO) {
+            try {
+                val identifier = emailOrUsername.trim().lowercase().removePrefix("@")
+                require(identifier.isNotBlank()) { "Please enter your email or username." }
+                require(password.isNotEmpty()) { "Please enter your password." }
+
+                val user = if (identifier.contains("@")) {
+                    dao.getUserByEmail(identifier)
+                } else {
+                    dao.getUserByUsername(identifier)
+                } ?: return@withContext Result.failure(IllegalArgumentException("Account not found on this device."))
+
+                val valid = PasswordHasher.verifySecret(password, user.passwordSalt, user.passwordHash)
+                if (!valid) {
+                    return@withContext Result.failure(IllegalArgumentException("Incorrect password."))
+                }
+
+                dao.updatePresence(user.id, true, System.currentTimeMillis())
+                Result.success(user.toPublicProfile(includeEmail = true))
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun resetPasswordLocal(email: String, newPassword: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                val cleanEmail = email.trim().lowercase()
+                require(Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) { "Please enter a valid email." }
+                require(newPassword.length >= 6) { "New password must be at least 6 characters." }
+                val user = dao.getUserByEmail(cleanEmail)
+                    ?: return@withContext Result.failure(IllegalArgumentException("No local account found for that email."))
+                val salt = PasswordHasher.generateSalt()
+                val hash = PasswordHasher.hashSecret(newPassword, salt)
+                dao.updatePassword(user.id, hash, salt)
+                Result.success(Unit)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun setUserPresence(userId: String, isOnline: Boolean) {
+        dao.updatePresence(userId, isOnline, System.currentTimeMillis())
+    }
+
+    suspend fun updateProfile(
+        userId: String,
+        displayName: String,
+        bio: String,
+        newPhotoUri: Uri?,
+        currentPhotoPath: String?
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val cleanName = displayName.trim()
+            require(cleanName.length in 2..40) { "Display name must be between 2 and 40 characters." }
+            val photoPath = if (newPhotoUri != null) {
+                copyMediaToInternal(newPhotoUri, "avatar_${userId}_${System.currentTimeMillis()}")
+            } else {
+                currentPhotoPath
+            }
+            dao.updateProfile(userId, cleanName, bio.trim().take(160), photoPath)
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun observeConversationsForUser(currentUserId: String): Flow<List<ConversationListItem>> {
+        return combine(
+            dao.observeConversationsForUser(currentUserId),
+            dao.observeAllMembers(),
+            dao.observeAllUsers(),
+            dao.observeBlockedUsers(currentUserId)
+        ) { conversations, allMembers, allUsers, blocked ->
+            val usersById = allUsers.associateBy { it.id }
+            val blockedSet = blocked.map { it.blockedUserId }.toSet()
+            val membersByConv = allMembers.groupBy { it.conversationId }
+
+            conversations.map { conv ->
+                val members = membersByConv[conv.id].orEmpty()
+                if (conv.isGroup) {
+                    ConversationListItem(
+                        conversation = conv,
+                        title = conv.groupName?.takeIf { it.isNotBlank() } ?: "Group Chat",
+                        subtitle = conv.lastMessagePreview,
+                        avatarUri = conv.groupPhotoUri,
+                        otherUser = null,
+                        memberCount = members.size,
+                        isBlocked = false
+                    )
+                } else {
+                    val otherMember = members.firstOrNull { it.userId != currentUserId }
+                    val otherUser = otherMember?.let { usersById[it.userId]?.toPublicProfile() }
+                    val isSelfNote = otherMember == null
+                    ConversationListItem(
+                        conversation = conv,
+                        title = when {
+                            isSelfNote -> "Saved Notes"
+                            otherUser != null -> otherUser.displayName
+                            else -> "Direct Chat"
+                        },
+                        subtitle = conv.lastMessagePreview,
+                        avatarUri = otherUser?.photoUri,
+                        otherUser = otherUser,
+                        memberCount = members.size,
+                        isBlocked = otherUser?.id in blockedSet
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun openOrCreateDirectChat(currentUserId: String, targetUserId: String?): Result<String> =
+        withContext(Dispatchers.IO) {
+            try {
+                val isSelfChat = targetUserId == null || targetUserId == currentUserId
+                val conversationId = if (isSelfChat) {
+                    "dm_self_$currentUserId"
+                } else {
+                    val sorted = listOf(currentUserId, targetUserId!!).sorted()
+                    "dm_${sorted[0]}_${sorted[1]}"
+                }
+
+                val existing = dao.getConversationById(conversationId)
+                if (existing != null) {
+                    return@withContext Result.success(existing.id)
+                }
+
+                val now = System.currentTimeMillis()
+                dao.insertConversation(
+                    ConversationEntity(
+                        id = conversationId,
+                        isGroup = false,
+                        groupName = if (isSelfChat) "Saved Notes" else null,
+                        createdByUserId = currentUserId,
+                        lastMessagePreview = "",
+                        lastMessageTimestampMs = now,
+                        updatedAtMs = now
+                    )
+                )
+
+                val members = mutableListOf(
+                    ConversationMemberEntity(
+                        conversationId = conversationId,
+                        userId = currentUserId,
+                        role = "ADMIN",
+                        joinedAtMs = now
+                    )
+                )
+                if (!isSelfChat && targetUserId != null) {
+                    members.add(
+                        ConversationMemberEntity(
+                            conversationId = conversationId,
+                            userId = targetUserId,
+                            role = "MEMBER",
+                            joinedAtMs = now
+                        )
+                    )
+                }
+                dao.insertMembers(members)
+                Result.success(conversationId)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun createGroupChat(
+        creatorId: String,
+        groupName: String,
+        description: String,
+        memberIds: List<String>,
+        photoSourceUri: Uri?
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val cleanName = groupName.trim()
+            require(cleanName.length in 2..50) { "Group name must be between 2 and 50 characters." }
+
+            val convId = "grp_${UUID.randomUUID()}"
+            val savedPhoto = photoSourceUri?.let { copyMediaToInternal(it, "group_$convId") }
+            val now = System.currentTimeMillis()
+
+            dao.insertConversation(
+                ConversationEntity(
+                    id = convId,
+                    isGroup = true,
+                    groupName = cleanName,
+                    groupDescription = description.trim().take(160),
+                    groupPhotoUri = savedPhoto,
+                    createdByUserId = creatorId,
+                    lastMessagePreview = "",
+                    lastMessageTimestampMs = now,
+                    updatedAtMs = now
+                )
+            )
+
+            val uniqueMembers = (memberIds + creatorId).distinct()
+            dao.insertMembers(
+                uniqueMembers.map { uid ->
+                    ConversationMemberEntity(
+                        conversationId = convId,
+                        userId = uid,
+                        role = if (uid == creatorId) "ADMIN" else "MEMBER",
+                        joinedAtMs = now
+                    )
+                }
+            )
+            Result.success(convId)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateGroupDetails(
+        conversationId: String,
+        groupName: String,
+        description: String,
+        newPhotoUri: Uri?,
+        currentPhotoPath: String?
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val cleanName = groupName.trim()
+            require(cleanName.length in 2..50) { "Group name must be 2-50 characters." }
+            val photoPath = newPhotoUri?.let {
+                copyMediaToInternal(it, "group_${conversationId}_${System.currentTimeMillis()}")
+            } ?: currentPhotoPath
+            dao.updateGroupInfo(conversationId, cleanName, description.trim().take(160), photoPath, System.currentTimeMillis())
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addGroupMember(conversationId: String, userId: String) {
+        dao.insertMember(
+            ConversationMemberEntity(
+                conversationId = conversationId,
+                userId = userId,
+                role = "MEMBER",
+                joinedAtMs = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun removeGroupMember(conversationId: String, userId: String) {
+        dao.removeMember(conversationId, userId)
+    }
+
+    fun observeConversation(conversationId: String): Flow<ConversationEntity?> =
+        dao.observeConversation(conversationId)
+
+    fun observeConversationMembers(conversationId: String): Flow<List<Pair<ConversationMemberEntity, PublicUserProfile>>> =
+        combine(
+            dao.observeMembersForConversation(conversationId),
+            dao.observeAllUsers()
+        ) { members, users ->
+            val usersById = users.associateBy { it.id }
+            members.mapNotNull { member ->
+                usersById[member.userId]?.toPublicProfile()?.let { member to it }
+            }
+        }
+
+    fun observeMessagesForConversation(conversationId: String, currentUserId: String): Flow<List<MessageUiItem>> =
+        combine(
+            dao.observeMessages(conversationId),
+            dao.observeReactionsForConversation(conversationId),
+            dao.observeAllUsers()
+        ) { messages, reactions, users ->
+            val usersById = users.associateBy { it.id }
+            val reactionsByMsg = reactions.groupBy { it.messageId }
+
+            messages.map { msg ->
+                val sender = usersById[msg.senderId]
+                val msgReactions = reactionsByMsg[msg.id].orEmpty()
+                val grouped = msgReactions.groupingBy { it.emoji }.eachCount()
+                val mine = msgReactions.firstOrNull { it.userId == currentUserId }?.emoji
+                MessageUiItem(
+                    message = msg,
+                    senderName = sender?.displayName ?: "Member",
+                    senderPhotoUri = sender?.photoUri,
+                    isMine = msg.senderId == currentUserId,
+                    reactions = grouped,
+                    myReaction = mine
+                )
+            }
+        }
+
+    suspend fun isBlockedConversation(conversationId: String, currentUserId: String): Boolean {
+        val conv = dao.getConversationById(conversationId) ?: return false
+        if (conv.isGroup) return false
+        val members = dao.getMembersForConversation(conversationId)
+        val other = members.firstOrNull { it.userId != currentUserId } ?: return false
+        return dao.isBlockBetween(currentUserId, other.userId) > 0
+    }
+
+    suspend fun sendMessage(
+        conversationId: String,
+        senderId: String,
+        type: MessageType,
+        text: String = "",
+        sourceMediaUri: Uri? = null,
+        localMediaPath: String? = null,
+        audioDurationMs: Long = 0L,
+        stickerLabel: String? = null,
+        replyTo: MessageUiItem? = null
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            if (isBlockedConversation(conversationId, senderId)) {
+                return@withContext Result.failure(IllegalStateException("Messaging is restricted because this user is blocked."))
+            }
+            val cleanText = text.trim()
+            if (type == MessageType.TEXT && cleanText.isEmpty()) {
+                return@withContext Result.failure(IllegalArgumentException("Message cannot be empty."))
+            }
+
+            val msgId = "msg_${UUID.randomUUID()}"
+            val persistedMedia = localMediaPath ?: sourceMediaUri?.let {
+                copyMediaToInternal(it, "media_$msgId")
+            }
+
+            val now = System.currentTimeMillis()
+            val preview = when (type) {
+                MessageType.TEXT -> cleanText.take(80)
+                MessageType.IMAGE -> if (cleanText.isNotEmpty()) "📷 $cleanText" else "📷 Photo"
+                MessageType.VIDEO -> if (cleanText.isNotEmpty()) "🎥 $cleanText" else "🎥 Video"
+                MessageType.VOICE -> "🎤 Voice message (${formatDuration(audioDurationMs)})"
+                MessageType.STICKER -> stickerLabel ?: "Sticker"
+            }
+
+            val replyPreview = replyTo?.let {
+                when (it.message.type) {
+                    MessageType.TEXT.name -> it.message.textContent.take(60)
+                    MessageType.IMAGE.name -> "📷 Photo"
+                    MessageType.VIDEO.name -> "🎥 Video"
+                    MessageType.VOICE.name -> "🎤 Voice message"
+                    MessageType.STICKER.name -> it.message.stickerLabel ?: "Sticker"
+                    else -> ""
+                }
+            }
+
+            dao.insertMessage(
+                MessageEntity(
+                    id = msgId,
+                    conversationId = conversationId,
+                    senderId = senderId,
+                    type = type.name,
+                    textContent = cleanText,
+                    mediaUri = persistedMedia,
+                    audioDurationMs = audioDurationMs,
+                    stickerLabel = stickerLabel,
+                    replyToMessageId = replyTo?.message?.id,
+                    replyToPreview = replyPreview,
+                    replyToSenderName = replyTo?.senderName,
+                    status = DeliveryStatus.DELIVERED.name,
+                    timestampMs = now
+                )
+            )
+            dao.updateConversationPreview(conversationId, preview, now)
+            dao.updateTypingStatus(conversationId, senderId, 0L)
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun editMessage(messageId: String, senderId: String, newText: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                val clean = newText.trim()
+                require(clean.isNotEmpty()) { "Message cannot be empty." }
+                val existing = dao.getMessageById(messageId)
+                    ?: return@withContext Result.failure(IllegalArgumentException("Message not found."))
+                if (existing.senderId != senderId) {
+                    return@withContext Result.failure(SecurityException("You can only edit your own messages."))
+                }
+                val now = System.currentTimeMillis()
+                val updated = dao.editOwnMessage(messageId, senderId, clean, now)
+                if (updated > 0) {
+                    dao.updateConversationPreview(existing.conversationId, clean.take(80), now)
+                }
+                Result.success(Unit)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun deleteMessage(messageId: String, senderId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                val existing = dao.getMessageById(messageId)
+                    ?: return@withContext Result.failure(IllegalArgumentException("Message not found."))
+                if (existing.senderId != senderId) {
+                    return@withContext Result.failure(SecurityException("You can only delete your own messages."))
+                }
+                dao.softDeleteOwnMessage(messageId, senderId, System.currentTimeMillis())
+                Result.success(Unit)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun toggleReaction(messageId: String, userId: String, emoji: String) {
+        val existing = dao.getReaction(messageId, userId)
+        if (existing?.emoji == emoji) {
+            dao.deleteReaction(messageId, userId)
+        } else {
+            dao.upsertReaction(
+                MessageReactionEntity(
+                    messageId = messageId,
+                    userId = userId,
+                    emoji = emoji,
+                    createdAtMs = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    suspend fun markConversationRead(conversationId: String, readerUserId: String, sendReadReceipts: Boolean) {
+        if (sendReadReceipts) {
+            dao.markMessagesRead(conversationId, readerUserId, DeliveryStatus.READ.name)
+        }
+    }
+
+    suspend fun setTyping(conversationId: String, userId: String, isTyping: Boolean) {
+        val until = if (isTyping) System.currentTimeMillis() + 3500L else 0L
+        dao.updateTypingStatus(conversationId, userId, until)
+    }
+
+    suspend fun searchMessages(conversationId: String, query: String): List<MessageEntity> =
+        dao.searchMessagesInConversation(conversationId, query.trim())
+
+    suspend fun deleteConversation(conversationId: String) {
+        dao.deleteMessagesForConversation(conversationId)
+        dao.deleteConversation(conversationId)
+    }
+
+    // Blocking & Reporting
+    fun observeBlockedProfiles(blockerUserId: String): Flow<List<PublicUserProfile>> =
+        combine(
+            dao.observeBlockedUsers(blockerUserId),
+            dao.observeAllUsers()
+        ) { blocked, users ->
+            val usersById = users.associateBy { it.id }
+            blocked.mapNotNull { b -> usersById[b.blockedUserId]?.toPublicProfile() }
+        }
+
+    suspend fun blockUser(blockerId: String, blockedId: String) {
+        if (blockerId == blockedId) return
+        dao.blockUser(
+            BlockedUserEntity(
+                blockerUserId = blockerId,
+                blockedUserId = blockedId,
+                createdAtMs = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun unblockUser(blockerId: String, blockedId: String) {
+        dao.unblockUser(blockerId, blockedId)
+    }
+
+    suspend fun reportUser(
+        reporterId: String,
+        reportedId: String,
+        conversationId: String?,
+        reason: String,
+        details: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            require(reason.isNotBlank()) { "Please select a reason." }
+            dao.insertReport(
+                UserReportEntity(
+                    id = "rpt_${UUID.randomUUID()}",
+                    reporterUserId = reporterId,
+                    reportedUserId = reportedId,
+                    conversationId = conversationId,
+                    reason = reason.trim(),
+                    details = details.trim().take(300),
+                    createdAtMs = System.currentTimeMillis()
+                )
+            )
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun observeReports(reporterId: String): Flow<List<UserReportEntity>> =
+        dao.observeReportsByUser(reporterId)
+
+    private fun copyMediaToInternal(uri: Uri, prefix: String): String? {
+        return try {
+            val resolver = appContext.contentResolver
+            val mime = resolver.getType(uri) ?: "application/octet-stream"
+            val ext = when {
+                mime.contains("png") -> "png"
+                mime.contains("webp") -> "webp"
+                mime.contains("mp4") -> "mp4"
+                mime.contains("video") -> "mp4"
+                mime.contains("audio") || mime.contains("m4a") -> "m4a"
+                else -> "jpg"
+            }
+            val dir = File(appContext.filesDir, "chat_media").apply { mkdirs() }
+            val dest = File(dir, "$prefix.$ext")
+            resolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(dest).use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return null
+            dest.absolutePath
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun formatDuration(ms: Long): String {
+        val totalSec = (ms / 1000L).coerceAtLeast(1L)
+        val min = totalSec / 60
+        val sec = totalSec % 60
+        return "%d:%02d".format(min, sec)
+    }
+}
