@@ -27,6 +27,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material3.Button
@@ -38,7 +40,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -53,8 +58,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.AppLanguage
+import com.example.ui.components.LanguagePickerSheet
 import com.example.ui.i18n.LocalStrings
 import kotlinx.coroutines.delay
 
@@ -123,6 +130,7 @@ fun WelcomeScreen(
     onSignIn: () -> Unit
 ) {
     val strings = LocalStrings.current
+    var showLanguagePicker by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -180,27 +188,29 @@ fun WelcomeScreen(
 
                 Surface(
                     shape = RoundedCornerShape(24.dp),
-                    color = Color.White.copy(alpha = 0.14f)
+                    color = Color.White.copy(alpha = 0.16f),
+                    onClick = { showLanguagePicker = true },
+                    modifier = Modifier.testTag("welcome_language_picker_button")
                 ) {
-                    Row(modifier = Modifier.padding(4.dp)) {
-                        AppLanguage.entries.forEach { lang ->
-                            val selected = lang == language
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(if (selected) Color(0xFF725CFE) else Color.Transparent)
-                                    .clickable { onSelectLanguage(lang) }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = if (lang == AppLanguage.EN) "EN" else "हिन्दी",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                                )
-                            }
-                        }
+                    Row(
+                        modifier = Modifier
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(text = language.flag, fontSize = 16.sp)
+                        Text(
+                            text = language.code.uppercase(),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = strings.language,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
@@ -291,6 +301,17 @@ fun WelcomeScreen(
                 )
             }
         }
+    }
+
+    if (showLanguagePicker) {
+        LanguagePickerSheet(
+            selectedLanguage = language,
+            onSelect = { selected ->
+                onSelectLanguage(selected)
+                showLanguagePicker = false
+            },
+            onDismiss = { showLanguagePicker = false }
+        )
     }
 }
 

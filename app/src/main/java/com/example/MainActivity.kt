@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +27,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -34,9 +38,12 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.calling.ZegoCallManager
+import com.example.data.model.MessageType
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.i18n.stringsFor
 import com.example.ui.screens.AppLockOverlay
+import com.example.ui.screens.CallScreen
 import com.example.ui.screens.FontStoreScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.HomeTab
@@ -44,6 +51,7 @@ import com.example.ui.screens.IndividualChatScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.PrivacySecurityScreen
 import com.example.ui.screens.ProfileScreenContent
+import com.example.ui.screens.ReelsScreen
 import com.example.ui.screens.RegisterScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SplashScreen
@@ -61,6 +69,7 @@ object ChatVibeRoutes {
     const val REGISTER = "register"
     const val HOME = "home"
     const val CHAT = "chat/{conversationId}"
+    const val CALL = "call/{conversationId}/{isVideo}"
     const val THEME_STORE = "theme_store"
     const val FONT_STORE = "font_store"
     const val SETTINGS = "settings"
@@ -68,6 +77,9 @@ object ChatVibeRoutes {
 
     fun chatRoute(conversationId: String): String =
         "chat/${URLEncoder.encode(conversationId, "UTF-8")}"
+
+    fun callRoute(conversationId: String, isVideo: Boolean): String =
+        "call/${URLEncoder.encode(conversationId, "UTF-8")}/$isVideo"
 }
 
 class MainActivity : ComponentActivity() {
@@ -92,8 +104,23 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
     val blockedUsers by viewModel.blockedUsers.collectAsStateWithLifecycle()
     val reports by viewModel.submittedReports.collectAsStateWithLifecycle()
+    val reels by viewModel.reels.collectAsStateWithLifecycle()
+    val savedReelIds by viewModel.savedReelIds.collectAsStateWithLifecycle()
+    val followedCreators by viewModel.followedCreators.collectAsStateWithLifecycle()
+    val reelPlaybackSpeed by viewModel.reelPlaybackSpeed.collectAsStateWithLifecycle()
+    val reelAutoScroll by viewModel.reelAutoScroll.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val isUnlocked by viewModel.isUnlocked.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    val callManager = remember(context.applicationContext) {
+        ZegoCallManager(context.applicationContext as android.app.Application)
+    }
+    val callState by callManager.state.collectAsStateWithLifecycle()
+
+    DisposableEffect(callManager) {
+        onDispose { callManager.endCall() }
+    }
 
     val strings = remember(language) { stringsFor(language) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -106,7 +133,11 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
         }
     }
 
-    CompositionLocalProvider(LocalStrings provides strings) {
+    val layoutDirection = if (language.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+    CompositionLocalProvider(
+        LocalStrings provides strings,
+        LocalLayoutDirection provides layoutDirection
+    ) {
         ChatVibeTheme(customization = customization) {
             val navController = rememberNavController()
 
@@ -227,6 +258,42 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                             onOpenSettings = { navController.navigate(ChatVibeRoutes.SETTINGS) },
                             onOpenPrivacy = { navController.navigate(ChatVibeRoutes.PRIVACY) },
                             onOpenSetupInfo = { showSetupInfoDialog = true },
+                            reelsTabContent = {
+                                ReelsScreen(
+                                    reels = reels,
+                                    conversations = conversations,
+                                    savedReelIds = savedReelIds,
+                                    followedCreators = followedCreators,
+                                    playbackSpeed = reelPlaybackSpeed,
+                                    autoScrollEnabled = reelAutoScroll,
+                                    isBusy = isBusy,
+                                    keyboardFontStyleId = customization.keyboardFontStyleId,
+                                    defaultFontId = customization.selectedFontId,
+                                    onCreateReel = { videoUri, caption, musicLabel, fontStyleId ->
+                                        viewModel.createReel(videoUri, caption, musicLabel, fontStyleId, strings.reelPosted)
+                                    },
+                                    onDeleteReel = { reelId ->
+                                        viewModel.deleteReel(reelId, strings.reelDeleted)
+                                    },
+                                    onToggleLike = viewModel::toggleReelLike,
+                                    onToggleSaveReel = { reelId ->
+                                        viewModel.toggleSaveReel(reelId, strings.reelSaved, strings.reelUnsaved)
+                                    },
+                                    onToggleFollowCreator = { username ->
+                                        viewModel.toggleFollowCreator(username, "${strings.reelFollowing} @$username", "Unfollowed @$username")
+                                    },
+                                    onSetPlaybackSpeed = viewModel::setReelPlaybackSpeed,
+                                    onSetAutoScroll = viewModel::setReelAutoScroll,
+                                    onObserveComments = viewModel::observeReelComments,
+                                    onAddComment = viewModel::addReelComment,
+                                    onDeleteComment = viewModel::deleteReelComment,
+                                    onShareReelToChat = { convId, reel ->
+                                        viewModel.shareReelToChat(convId, reel, strings.reelShared)
+                                    },
+                                    onLoadMoreReels = viewModel::loadMoreReels,
+                                    onShowMessage = viewModel::emitToast
+                                )
+                            },
                             profileTabContent = {
                                 ProfileScreenContent(
                                     user = currentUser,
@@ -287,6 +354,16 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                             messages = messages,
                             isBlocked = isBlocked,
                             privacySettings = privacy,
+                            keyboardFontStyleId = customization.keyboardFontStyleId,
+                            onSelectKeyboardFont = { styleId ->
+                                viewModel.setKeyboardFontStyle(styleId)
+                            },
+                            onStartVoiceCall = {
+                                navController.navigate(ChatVibeRoutes.callRoute(conversationId, false))
+                            },
+                            onStartVideoCall = {
+                                navController.navigate(ChatVibeRoutes.callRoute(conversationId, true))
+                            },
                             onBack = { navController.popBackStack() },
                             onMarkRead = { viewModel.markConversationRead(conversationId) },
                             onTypingChange = { typing -> viewModel.setTyping(conversationId, typing) },
@@ -309,6 +386,73 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                                 }
                             },
                             onShowMessage = viewModel::emitToast
+                        )
+                    }
+
+                    composable(
+                        route = ChatVibeRoutes.CALL,
+                        arguments = listOf(
+                            navArgument("conversationId") { type = NavType.StringType },
+                            navArgument("isVideo") { type = NavType.BoolType }
+                        )
+                    ) { entry ->
+                        val rawId = entry.arguments?.getString("conversationId").orEmpty()
+                        val conversationId = remember(rawId) {
+                            runCatching { URLDecoder.decode(rawId, "UTF-8") }.getOrDefault(rawId)
+                        }
+                        val isVideo = entry.arguments?.getBoolean("isVideo") ?: false
+                        val conversation by remember(conversationId) {
+                            viewModel.observeConversation(conversationId)
+                        }.collectAsStateWithLifecycle(initialValue = null)
+                        val members by remember(conversationId) {
+                            viewModel.observeConversationMembers(conversationId)
+                        }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+                        val isGroup = conversation?.isGroup == true
+                        val otherMember = remember(members, currentUserId, isGroup) {
+                            if (isGroup) null else members.firstOrNull { it.second.id != currentUserId }
+                        }
+                        val peerName = when {
+                            isGroup -> conversation?.groupName?.takeIf { it.isNotBlank() } ?: "Group Call"
+                            otherMember != null -> otherMember.second.displayName
+                            else -> strings.savedNotes
+                        }
+                        val peerPhotoUri = if (isGroup) conversation?.groupPhotoUri else otherMember?.second?.photoUri
+
+                        CallScreen(
+                            peerName = peerName,
+                            peerPhotoUri = peerPhotoUri,
+                            isGroup = isGroup,
+                            isVideo = isVideo,
+                            callState = callState,
+                            onStartCall = {
+                                callManager.startCall(
+                                    conversationId = conversationId,
+                                    userId = currentUserId.orEmpty(),
+                                    userName = currentUser?.displayName.orEmpty().ifBlank { "ChatVibe User" },
+                                    isVideo = isVideo
+                                )
+                            },
+                            onEndCall = { _, video ->
+                                val durationSec = callManager.endCall()
+                                if (durationSec > 0) {
+                                    val mins = durationSec / 60
+                                    val secs = durationSec % 60
+                                    val label = if (video) "📹 ${strings.callLogVideo}" else "📞 ${strings.callLogVoice}"
+                                    viewModel.sendMessage(
+                                        conversationId = conversationId,
+                                        type = MessageType.TEXT,
+                                        text = "$label • %02d:%02d".format(mins, secs)
+                                    )
+                                }
+                                navController.popBackStack()
+                            },
+                            onToggleMute = callManager::toggleMute,
+                            onToggleCamera = callManager::toggleCamera,
+                            onSwitchCamera = callManager::switchCamera,
+                            onToggleSpeaker = callManager::toggleSpeaker,
+                            onAttachLocalView = callManager::attachLocalView,
+                            onAttachRemoteView = callManager::attachRemoteView
                         )
                     }
 

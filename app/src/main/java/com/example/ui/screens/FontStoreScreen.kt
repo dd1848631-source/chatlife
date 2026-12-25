@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.AppLanguage
 import com.example.data.model.ChatCustomizationPrefs
+import com.example.ui.components.KeyboardFontRegistry
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.theme.ChatVibeFontRegistry
 import com.example.ui.theme.LocalChatVibeStyle
@@ -64,8 +66,10 @@ fun FontStoreScreen(
     val strings = LocalStrings.current
     val style = LocalChatVibeStyle.current
     var selectedFontId by remember(currentPrefs) { mutableStateOf(currentPrefs.selectedFontId) }
+    var selectedKeyboardFontId by remember(currentPrefs) { mutableStateOf(currentPrefs.keyboardFontStyleId) }
     var fontScale by remember(currentPrefs) { mutableFloatStateOf(currentPrefs.fontSizeScale) }
     val selectedFont = remember(selectedFontId) { ChatVibeFontRegistry.byId(selectedFontId) }
+    val selectedKeyboardFont = remember(selectedKeyboardFontId) { KeyboardFontRegistry.byId(selectedKeyboardFontId) }
 
     BackHandler(onBack = onBack)
 
@@ -130,6 +134,84 @@ fun FontStoreScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            item(key = "keyboard_font_section") {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                            Text(
+                                text = strings.keyboardFont,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = strings.keyboardFontSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
+                            ) {
+                                Text(
+                                    text = KeyboardFontRegistry.apply("Your Chat, Your Vibe!", selectedKeyboardFontId),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontSize = 15.sp
+                                )
+                            }
+                        }
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(KeyboardFontRegistry.allStyles, key = { it.id }) { kbStyle ->
+                                val isSelected = kbStyle.id == selectedKeyboardFontId
+                                Surface(
+                                    onClick = { selectedKeyboardFontId = kbStyle.id },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier
+                                        .height(52.dp)
+                                        .testTag("font_store_kb_${kbStyle.id}")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Text(
+                                            text = kbStyle.sample,
+                                            fontSize = 15.sp,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = kbStyle.name,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            text = "${strings.keyboardFontActive}: ${selectedKeyboardFont.name}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                    }
+                }
+            }
             items(ChatVibeFontRegistry.fonts, key = { it.id }) { font ->
                 val isSelected = font.id == selectedFontId
                 Surface(
@@ -191,7 +273,13 @@ fun FontStoreScreen(
             Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Button(
                     onClick = {
-                        onSave(currentPrefs.copy(selectedFontId = selectedFontId, fontSizeScale = fontScale))
+                        onSave(
+                            currentPrefs.copy(
+                                selectedFontId = selectedFontId,
+                                fontSizeScale = fontScale,
+                                keyboardFontStyleId = selectedKeyboardFontId
+                            )
+                        )
                     },
                     modifier = Modifier.fillMaxWidth().height(52.dp).testTag("save_font_button"),
                     shape = RoundedCornerShape(16.dp)

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AppLanguage
 import com.example.data.model.BubbleShapeType
@@ -38,6 +39,7 @@ class PreferencesRepository(private val context: Context) {
         val WALLPAPER = stringPreferencesKey("wallpaper")
         val FONT_ID = stringPreferencesKey("font_id")
         val FONT_SIZE_SCALE = floatPreferencesKey("font_size_scale")
+        val KEYBOARD_FONT_ID = stringPreferencesKey("keyboard_font_id")
 
         val SHOW_ONLINE_STATUS = booleanPreferencesKey("show_online_status")
         val SHOW_LAST_SEEN = booleanPreferencesKey("show_last_seen")
@@ -51,6 +53,11 @@ class PreferencesRepository(private val context: Context) {
         val VIBRATION_ENABLED = booleanPreferencesKey("vibration_enabled")
         val PREVIEW_IN_NOTIFICATIONS = booleanPreferencesKey("preview_in_notifications")
         val MEDIA_AUTO_DOWNLOAD = booleanPreferencesKey("media_auto_download")
+
+        val SAVED_REEL_IDS = stringSetPreferencesKey("saved_reel_ids")
+        val FOLLOWED_CREATORS = stringSetPreferencesKey("followed_creators")
+        val REEL_PLAYBACK_SPEED = floatPreferencesKey("reel_playback_speed")
+        val REEL_AUTO_SCROLL = booleanPreferencesKey("reel_auto_scroll")
     }
 
     val currentUserId: Flow<String?> = context.chatVibeDataStore.data.map { it[Keys.CURRENT_USER_ID] }
@@ -75,7 +82,8 @@ class PreferencesRepository(private val context: Context) {
             wallpaper = WallpaperType.entries.firstOrNull { it.name == prefs[Keys.WALLPAPER] }
                 ?: WallpaperType.NONE,
             selectedFontId = prefs[Keys.FONT_ID] ?: "plus_jakarta_sans",
-            fontSizeScale = (prefs[Keys.FONT_SIZE_SCALE] ?: 1.0f).coerceIn(0.85f, 1.35f)
+            fontSizeScale = (prefs[Keys.FONT_SIZE_SCALE] ?: 1.0f).coerceIn(0.85f, 1.35f),
+            keyboardFontStyleId = prefs[Keys.KEYBOARD_FONT_ID] ?: "normal"
         )
     }
 
@@ -98,6 +106,22 @@ class PreferencesRepository(private val context: Context) {
             previewInNotifications = prefs[Keys.PREVIEW_IN_NOTIFICATIONS] ?: true,
             mediaAutoDownload = prefs[Keys.MEDIA_AUTO_DOWNLOAD] ?: true
         )
+    }
+
+    val savedReelIds: Flow<Set<String>> = context.chatVibeDataStore.data.map { prefs ->
+        prefs[Keys.SAVED_REEL_IDS] ?: emptySet()
+    }
+
+    val followedCreators: Flow<Set<String>> = context.chatVibeDataStore.data.map { prefs ->
+        prefs[Keys.FOLLOWED_CREATORS] ?: emptySet()
+    }
+
+    val reelPlaybackSpeed: Flow<Float> = context.chatVibeDataStore.data.map { prefs ->
+        (prefs[Keys.REEL_PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.0f)
+    }
+
+    val reelAutoScroll: Flow<Boolean> = context.chatVibeDataStore.data.map { prefs ->
+        prefs[Keys.REEL_AUTO_SCROLL] ?: false
     }
 
     suspend fun setCurrentUserId(userId: String?) {
@@ -129,6 +153,7 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.WALLPAPER] = prefsValue.wallpaper.name
             prefs[Keys.FONT_ID] = prefsValue.selectedFontId
             prefs[Keys.FONT_SIZE_SCALE] = prefsValue.fontSizeScale.coerceIn(0.85f, 1.35f)
+            prefs[Keys.KEYBOARD_FONT_ID] = prefsValue.keyboardFontStyleId
         }
     }
 
@@ -155,6 +180,50 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.VIBRATION_ENABLED] = settings.vibrationEnabled
             prefs[Keys.PREVIEW_IN_NOTIFICATIONS] = settings.previewInNotifications
             prefs[Keys.MEDIA_AUTO_DOWNLOAD] = settings.mediaAutoDownload
+        }
+    }
+
+    suspend fun toggleSavedReel(reelId: String): Boolean {
+        var nowSaved = false
+        context.chatVibeDataStore.edit { prefs ->
+            val current = prefs[Keys.SAVED_REEL_IDS]?.toMutableSet() ?: mutableSetOf()
+            if (current.contains(reelId)) {
+                current.remove(reelId)
+                nowSaved = false
+            } else {
+                current.add(reelId)
+                nowSaved = true
+            }
+            prefs[Keys.SAVED_REEL_IDS] = current
+        }
+        return nowSaved
+    }
+
+    suspend fun toggleFollowCreator(username: String): Boolean {
+        var nowFollowing = false
+        context.chatVibeDataStore.edit { prefs ->
+            val current = prefs[Keys.FOLLOWED_CREATORS]?.toMutableSet() ?: mutableSetOf()
+            if (current.contains(username)) {
+                current.remove(username)
+                nowFollowing = false
+            } else {
+                current.add(username)
+                nowFollowing = true
+            }
+            prefs[Keys.FOLLOWED_CREATORS] = current
+        }
+        return nowFollowing
+    }
+
+    suspend fun setReelPlaybackSpeed(speed: Float) {
+        context.chatVibeDataStore.edit { prefs ->
+            prefs[Keys.REEL_PLAYBACK_SPEED] = speed.coerceIn(0.5f, 2.0f)
+        }
+    }
+
+    suspend fun setReelAutoScroll(enabled: Boolean) {
+        context.chatVibeDataStore.edit { prefs ->
+            prefs[Keys.REEL_AUTO_SCROLL] = enabled
         }
     }
 }

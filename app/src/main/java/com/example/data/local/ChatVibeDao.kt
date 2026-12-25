@@ -10,6 +10,9 @@ import com.example.data.model.ConversationEntity
 import com.example.data.model.ConversationMemberEntity
 import com.example.data.model.MessageEntity
 import com.example.data.model.MessageReactionEntity
+import com.example.data.model.ReelCommentEntity
+import com.example.data.model.ReelEntity
+import com.example.data.model.ReelLikeEntity
 import com.example.data.model.UserEntity
 import com.example.data.model.UserReportEntity
 import kotlinx.coroutines.flow.Flow
@@ -167,4 +170,47 @@ interface ChatVibeDao {
 
     @Query("SELECT * FROM user_reports WHERE reporterUserId = :reporterId ORDER BY createdAtMs DESC")
     fun observeReportsByUser(reporterId: String): Flow<List<UserReportEntity>>
+
+    // Reels
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertReel(reel: ReelEntity)
+
+    @Query("SELECT * FROM reels ORDER BY createdAtMs DESC")
+    fun observeReels(): Flow<List<ReelEntity>>
+
+    @Query("SELECT * FROM reels WHERE id = :reelId LIMIT 1")
+    suspend fun getReelById(reelId: String): ReelEntity?
+
+    @Query("DELETE FROM reels WHERE id = :reelId AND authorUserId = :authorUserId")
+    suspend fun deleteOwnReel(reelId: String, authorUserId: String): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertReelLike(like: ReelLikeEntity)
+
+    @Query("DELETE FROM reel_likes WHERE reelId = :reelId AND userId = :userId")
+    suspend fun deleteReelLike(reelId: String, userId: String)
+
+    @Query("SELECT * FROM reel_likes WHERE reelId = :reelId AND userId = :userId LIMIT 1")
+    suspend fun getReelLike(reelId: String, userId: String): ReelLikeEntity?
+
+    @Query("SELECT * FROM reel_likes")
+    fun observeAllReelLikes(): Flow<List<ReelLikeEntity>>
+
+    @Query("DELETE FROM reel_likes WHERE reelId = :reelId")
+    suspend fun deleteLikesForReel(reelId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertReelComment(comment: ReelCommentEntity)
+
+    @Query("SELECT * FROM reel_comments WHERE reelId = :reelId ORDER BY createdAtMs ASC")
+    fun observeReelComments(reelId: String): Flow<List<ReelCommentEntity>>
+
+    @Query("SELECT * FROM reel_comments")
+    fun observeAllReelComments(): Flow<List<ReelCommentEntity>>
+
+    @Query("DELETE FROM reel_comments WHERE id = :commentId AND authorUserId = :authorUserId")
+    suspend fun deleteOwnReelComment(commentId: String, authorUserId: String): Int
+
+    @Query("DELETE FROM reel_comments WHERE reelId = :reelId")
+    suspend fun deleteCommentsForReel(reelId: String)
 }

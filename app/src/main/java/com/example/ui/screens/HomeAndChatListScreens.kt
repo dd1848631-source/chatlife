@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.Block
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -95,6 +97,7 @@ import com.example.ui.theme.LocalChatVibeStyle
 enum class HomeTab {
     CHATS,
     GROUPS,
+    REELS,
     VIBE,
     PROFILE
 }
@@ -115,6 +118,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenPrivacy: () -> Unit,
     onOpenSetupInfo: () -> Unit,
+    reelsTabContent: @Composable () -> Unit,
     profileTabContent: @Composable () -> Unit
 ) {
     val strings = LocalStrings.current
@@ -162,7 +166,14 @@ fun HomeScreen(
                                         contentDescription = tabLabel(tab)
                                     )
                                 },
-                                label = { Text(tabLabel(tab)) },
+                                label = {
+                                    Text(
+                                        text = tabLabel(tab),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
                             )
                         }
@@ -210,6 +221,7 @@ fun HomeScreen(
                                 onOpenSettings = onOpenSettings,
                                 onOpenSetupInfo = onOpenSetupInfo
                             )
+                            HomeTab.REELS -> reelsTabContent()
                             HomeTab.VIBE -> CustomizeHubTab(
                                 onOpenThemeStore = onOpenThemeStore,
                                 onOpenFontStore = onOpenFontStore,
@@ -742,6 +754,7 @@ private fun NewGroupDialog(
 private fun tabIcon(tab: HomeTab, selected: Boolean) = when (tab) {
     HomeTab.CHATS -> if (selected) Icons.Rounded.ChatBubble else Icons.Rounded.ChatBubbleOutline
     HomeTab.GROUPS -> Icons.Rounded.Groups
+    HomeTab.REELS -> if (selected) Icons.Rounded.VideoLibrary else Icons.Outlined.VideoLibrary
     HomeTab.VIBE -> Icons.Rounded.Palette
     HomeTab.PROFILE -> if (selected) Icons.Rounded.Person else Icons.Rounded.PersonOutline
 }
@@ -752,6 +765,7 @@ private fun tabLabel(tab: HomeTab): String {
     return when (tab) {
         HomeTab.CHATS -> s.tabChats
         HomeTab.GROUPS -> s.tabGroups
+        HomeTab.REELS -> s.tabReels
         HomeTab.VIBE -> s.tabCustomize
         HomeTab.PROFILE -> s.tabProfile
     }

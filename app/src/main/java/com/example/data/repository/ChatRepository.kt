@@ -14,9 +14,15 @@ import com.example.data.model.MessageReactionEntity
 import com.example.data.model.MessageType
 import com.example.data.model.MessageUiItem
 import com.example.data.model.PublicUserProfile
+import com.example.data.model.ReelCommentEntity
+import com.example.data.model.ReelCommentUiItem
+import com.example.data.model.ReelEntity
+import com.example.data.model.ReelLikeEntity
+import com.example.data.model.ReelUiItem
 import com.example.data.model.UserEntity
 import com.example.data.model.UserReportEntity
 import com.example.data.model.toPublicProfile
+import com.example.data.reels.AutoReelsCatalog
 import com.example.data.security.PasswordHasher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -590,7 +596,172 @@ class ChatRepository(
     fun observeReports(reporterId: String): Flow<List<UserReportEntity>> =
         dao.observeReportsByUser(reporterId)
 
-    private fun copyMediaToInternal(uri: Uri, prefix: String): String? {
+    // Reels (user-posted Room reels first, followed by auto-loaded unlimited stream reels)
+    fun observeReels(
+        currentUserId: String,
+        autoBatchCount: Int = 1,
+        isHindi: Boolean = false
+    ): Flow<List<ReelUiItem>> =
+        combine(
+            dao.observeReels(),
+            dao.observeAllReelLikes(),
+            dao.observeAllReelComments(),
+            dao.observeAllUsers()
+        ) { reels, likes, comments, users ->
+            val usersById = users.associateBy { it.id }
+            val likesByReel = likes.groupBy { it.reelId }
+            val commentsByReel = comments.groupBy { it.reelId }
+
+            val userItems = reels.map { reel ->
+                val author = usersById[reel.authorUserId]
+                val reelLikes = likesByReel[reel.id].orEmpty()
+                val reelComments = commentsByReel[reel.id].orEmpty()
+                ReelUiItem(
+                    reel = reel,
+                    authorName = author?.displayName ?: "Creator",
+                    authorUsername = author?.username ?: "chatvibe",
+                    authorPhotoUri = author?.photoUri,
+                    likeCount = reelLikes.size,
+                    commentCount = reelComments.size,
+                    isLikedByMe = reelLikes.any { it.userId == currentUserId },
+                    isMine = reel.authorUserId == currentUserId
+                )
+            }
+
+            val autoItems = AutoReelsCatalog.buildBatch(autoBatchCount, isHindi).map { (entity, template) ->
+                val reelLikes = likesByReel[entity.id].orEmpty()
+                val reelComments = commentsByReel[entity.id].orEmpty()
+                ReelUiItem(
+                    reel = entity,
+                    authorName = template.creatorName,
+                    authorUsername = template.creatorUsername,
+                    authorPhotoUri = null,
+                    likeCount = template.baseLikes + reelLikes.size,
+                    commentCount = reelComments.size,
+                    isLikedByMe = reelLikes.any { it.userId == currentUserId },
+                    isMine = false
+                )
+            }
+
+            userItems + autoItems
+        }
+
+    suspend fun createReel(
+        authorUserId: String,
+        videoSourceUri: Uri,
+        caption: String,
+        musicLabel: String,
+        fontStyleId: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val reelId = "reel_${UUID.randomUUID()}"
+            val savedVideoPath = copyMediaToInternal(videoSourceUri, reelId, "reels_media", defaultExt = "mp4")
+                ?: return@withContext Result.failure(IllegalStateException("Unable to read selected video."))
+            val entity = ReelEntity(
+                id = reelId,
+                authorUserId = authorUserId,
+                videoPath = savedVideoPath,
+                caption = caption.trim().take(280),
+                musicLabel = musicLabel.trim().take(60),
+                fontStyleId = fontStyleId.ifBlank { "plus_jakarta_sans" },
+                createdAtMs = System.currentTimeMillis()
+            )
+            dao.insertReel(entity)
+            Result.success(reelId)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteOwnReel(reelId: String, authorUserId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                val existing = dao.getReelById(reelId)
+                    ?: return@withContext Result.failure(IllegalArgumentException("Reel not found."))
+                if (existing.authorUserId != authorUserId) {
+                    return@withContext Result.failure(SecurityException("You can only delete your own reels."))
+                }
+                val deleted = dao.deleteOwnReel(reelId, authorUserId)
+                if (deleted > 0) {
+                    dao.deleteLikesForReel(reelId)
+                    dao.deleteCommentsForReel(reelId)
+                    runCatching { File(existing.videoPath).takeIf { it.exists() }?.delete() }
+                }
+                Result.success(Unit)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun toggleReelLike(reelId: String, userId: String) {
+        val existing = dao.getReelLike(reelId, userId)
+        if (existing != null) {
+            dao.deleteReelLike(reelId, userId)
+        } else {
+            dao.insertReelLike(
+                ReelLikeEntity(
+                    reelId = reelId,
+                    userId = userId,
+                    createdAtMs = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    fun observeReelComments(reelId: String, currentUserId: String): Flow<List<ReelCommentUiItem>> =
+        combine(
+            dao.observeReelComments(reelId),
+            dao.observeAllUsers()
+        ) { comments, users ->
+            val usersById = users.associateBy { it.id }
+            comments.map { comment ->
+                val author = usersById[comment.authorUserId]
+                ReelCommentUiItem(
+                    comment = comment,
+                    authorName = author?.displayName ?: "Member",
+                    authorUsername = author?.username ?: "user",
+                    authorPhotoUri = author?.photoUri,
+                    isMine = comment.authorUserId == currentUserId
+                )
+            }
+        }
+
+    suspend fun addReelComment(reelId: String, authorUserId: String, text: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                val clean = text.trim()
+                require(clean.isNotEmpty()) { "Comment cannot be empty." }
+                dao.insertReelComment(
+                    ReelCommentEntity(
+                        id = "cmt_${UUID.randomUUID()}",
+                        reelId = reelId,
+                        authorUserId = authorUserId,
+                        text = clean.take(300),
+                        createdAtMs = System.currentTimeMillis()
+                    )
+                )
+                Result.success(Unit)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun deleteOwnReelComment(commentId: String, authorUserId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                dao.deleteOwnReelComment(commentId, authorUserId)
+                Result.success(Unit)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    private fun copyMediaToInternal(
+        uri: Uri,
+        prefix: String,
+        subDir: String = "chat_media",
+        defaultExt: String = "jpg"
+    ): String? {
         return try {
             val resolver = appContext.contentResolver
             val mime = resolver.getType(uri) ?: "application/octet-stream"
@@ -598,11 +769,12 @@ class ChatRepository(
                 mime.contains("png") -> "png"
                 mime.contains("webp") -> "webp"
                 mime.contains("mp4") -> "mp4"
+                mime.contains("webm") -> "webm"
                 mime.contains("video") -> "mp4"
                 mime.contains("audio") || mime.contains("m4a") -> "m4a"
-                else -> "jpg"
+                else -> defaultExt
             }
-            val dir = File(appContext.filesDir, "chat_media").apply { mkdirs() }
+            val dir = File(appContext.filesDir, subDir).apply { mkdirs() }
             val dest = File(dir, "$prefix.$ext")
             resolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(dest).use { output ->

@@ -17,7 +17,10 @@ import com.example.data.model.MessageUiItem
 import com.example.data.model.NotificationSettings
 import com.example.data.model.PrivacySettings
 import com.example.data.model.PublicUserProfile
+import com.example.data.model.ReelCommentUiItem
+import com.example.data.model.ReelUiItem
 import com.example.data.model.UserReportEntity
+import com.example.data.reels.AutoReelsCatalog
 import com.example.data.repository.ChatRepository
 import com.example.data.security.PasswordHasher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -93,6 +96,52 @@ class ChatVibeViewModel(application: Application) : AndroidViewModel(application
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    private val _autoReelBatches = MutableStateFlow(1)
+
+    val reels: StateFlow<List<ReelUiItem>> = combine(currentUserId, _autoReelBatches, appLanguage) { uid, batches, lang ->
+        Triple(uid, batches, lang == AppLanguage.HI)
+    }.flatMapLatest { (uid, batches, isHindi) ->
+        chatRepo.observeReels(uid.orEmpty(), autoBatchCount = batches, isHindi = isHindi)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    fun loadMoreReels() {
+        _autoReelBatches.value = (_autoReelBatches.value + 1).coerceAtMost(50)
+    }
+
+    val savedReelIds: StateFlow<Set<String>> = prefsRepo.savedReelIds
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
+    val followedCreators: StateFlow<Set<String>> = prefsRepo.followedCreators
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
+    val reelPlaybackSpeed: StateFlow<Float> = prefsRepo.reelPlaybackSpeed
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 1.0f)
+
+    val reelAutoScroll: StateFlow<Boolean> = prefsRepo.reelAutoScroll
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
+    fun toggleSaveReel(reelId: String, savedToast: String, unsavedToast: String) {
+        viewModelScope.launch {
+            val saved = prefsRepo.toggleSavedReel(reelId)
+            _toastMessage.tryEmit(if (saved) savedToast else unsavedToast)
+        }
+    }
+
+    fun toggleFollowCreator(username: String, followedToast: String, unfollowedToast: String) {
+        viewModelScope.launch {
+            val following = prefsRepo.toggleFollowCreator(username)
+            _toastMessage.tryEmit(if (following) followedToast else unfollowedToast)
+        }
+    }
+
+    fun setReelPlaybackSpeed(speed: Float) {
+        viewModelScope.launch { prefsRepo.setReelPlaybackSpeed(speed) }
+    }
+
+    fun setReelAutoScroll(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setReelAutoScroll(enabled) }
+    }
+
     fun unlockWithPin(pin: String): Boolean {
         val hash = privacySettings.value.appLockPinHash ?: return true
         val ok = PasswordHasher.hashPin(pin) == hash
@@ -132,6 +181,14 @@ class ChatVibeViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             prefsRepo.resetThemeToDefault()
             _toastMessage.tryEmit(toast)
+        }
+    }
+
+    fun setKeyboardFontStyle(styleId: String, toast: String? = null) {
+        viewModelScope.launch {
+            val updated = customization.value.copy(keyboardFontStyleId = styleId)
+            prefsRepo.saveCustomization(updated)
+            if (toast != null) _toastMessage.tryEmit(toast)
         }
     }
 
@@ -404,6 +461,89 @@ class ChatVibeViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             chatRepo.deleteConversation(conversationId)
             onDone()
+        }
+    }
+
+    // Reels
+    fun createReel(
+        videoUri: Uri,
+        caption: String,
+        musicLabel: String,
+        fontStyleId: String,
+        successToast: String,
+        onDone: () -> Unit = {}
+    ) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = chatRepo.createReel(uid, videoUri, caption, musicLabel, fontStyleId)
+            _isBusy.value = false
+            res.onSuccess {
+                _toastMessage.tryEmit(successToast)
+                onDone()
+            }.onFailure { err ->
+                _toastMessage.tryEmit(err.message ?: "Failed to post reel")
+            }
+        }
+    }
+
+    fun deleteReel(reelId: String, successToast: String) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            val res = chatRepo.deleteOwnReel(reelId, uid)
+            res.onSuccess { _toastMessage.tryEmit(successToast) }
+                .onFailure { _toastMessage.tryEmit(it.message ?: "Failed to delete reel") }
+        }
+    }
+
+    fun toggleReelLike(reelId: String) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch { chatRepo.toggleReelLike(reelId, uid) }
+    }
+
+    fun observeReelComments(reelId: String): Flow<List<ReelCommentUiItem>> {
+        val uid = currentUserId.value ?: return flowOf(emptyList())
+        return chatRepo.observeReelComments(reelId, uid)
+    }
+
+    fun addReelComment(reelId: String, text: String) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            chatRepo.addReelComment(reelId, uid, text)
+                .onFailure { _toastMessage.tryEmit(it.message ?: "Failed to post comment") }
+        }
+    }
+
+    fun deleteReelComment(commentId: String) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            chatRepo.deleteOwnReelComment(commentId, uid)
+        }
+    }
+
+    fun shareReelToChat(conversationId: String, reelItem: ReelUiItem, successToast: String) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            val captionPart = reelItem.reel.caption.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+            val isRemote = AutoReelsCatalog.isRemoteVideo(reelItem.reel.videoPath)
+            val res = if (isRemote) {
+                chatRepo.sendMessage(
+                    conversationId = conversationId,
+                    senderId = uid,
+                    type = MessageType.TEXT,
+                    text = "🎬 Reel by @${reelItem.authorUsername}$captionPart\n${reelItem.reel.videoPath}"
+                )
+            } else {
+                chatRepo.sendMessage(
+                    conversationId = conversationId,
+                    senderId = uid,
+                    type = MessageType.VIDEO,
+                    text = "Reel by @${reelItem.authorUsername}$captionPart",
+                    localMediaPath = reelItem.reel.videoPath
+                )
+            }
+            res.onSuccess { _toastMessage.tryEmit(successToast) }
+                .onFailure { _toastMessage.tryEmit(it.message ?: "Failed to share reel") }
         }
     }
 }

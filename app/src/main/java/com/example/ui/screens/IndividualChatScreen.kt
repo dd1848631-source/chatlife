@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -58,6 +60,7 @@ import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SentimentSatisfied
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.TextFormat
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -104,12 +107,14 @@ import com.example.data.model.PrivacySettings
 import com.example.data.model.PublicUserProfile
 import com.example.ui.components.ChatMessageBubble
 import com.example.ui.components.ChatVibeMediaAssets
+import com.example.ui.components.KeyboardFontRegistry
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VibeWallpaperBackground
 import com.example.ui.components.VoiceNoteRecorder
 import com.example.ui.components.formatAudioDuration
 import com.example.ui.components.formatConversationTime
 import com.example.ui.i18n.LocalStrings
+import com.example.ui.theme.LocalChatVibeStyle
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -123,6 +128,10 @@ fun IndividualChatScreen(
     messages: List<MessageUiItem>,
     isBlocked: Boolean,
     privacySettings: PrivacySettings,
+    keyboardFontStyleId: String,
+    onSelectKeyboardFont: (String) -> Unit,
+    onStartVoiceCall: () -> Unit,
+    onStartVideoCall: () -> Unit,
     onBack: () -> Unit,
     onMarkRead: () -> Unit,
     onTypingChange: (Boolean) -> Unit,
@@ -173,9 +182,12 @@ fun IndividualChatScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showMenu by remember { mutableStateOf(false) }
     var showEmojiDrawer by remember { mutableStateOf(false) }
+    var showKeyboardFontStrip by remember { mutableStateOf(false) }
     var emojiTabIndex by remember { mutableIntStateOf(0) }
     var showGroupSheet by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
+    val activeKeyboardFont = remember(keyboardFontStyleId) { KeyboardFontRegistry.byId(keyboardFontStyleId) }
+    val chatFontFamily = LocalChatVibeStyle.current.fontFamily
 
     val recorder = remember { VoiceNoteRecorder(context.applicationContext) }
     var isRecording by remember { mutableStateOf(false) }
@@ -303,6 +315,20 @@ fun IndividualChatScreen(
                             )
                         }
 
+                        IconButton(
+                            onClick = onStartVoiceCall,
+                            enabled = !isBlocked,
+                            modifier = Modifier.testTag("chat_voice_call_button")
+                        ) {
+                            Icon(Icons.Rounded.Call, contentDescription = strings.voiceCall)
+                        }
+                        IconButton(
+                            onClick = onStartVideoCall,
+                            enabled = !isBlocked,
+                            modifier = Modifier.testTag("chat_video_call_button")
+                        ) {
+                            Icon(Icons.Rounded.Videocam, contentDescription = strings.videoCall)
+                        }
                         IconButton(onClick = { showSearchBar = !showSearchBar; if (!showSearchBar) searchQuery = "" }) {
                             Icon(Icons.Rounded.Search, contentDescription = strings.searchMessages)
                         }
@@ -526,6 +552,79 @@ fun IndividualChatScreen(
                 }
             }
 
+            // Keyboard Font Strip
+            AnimatedVisibility(visible = showKeyboardFontStrip && !isBlocked) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                        val previewSample = inputText.trim().take(12).ifEmpty { "ChatVibe" }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = strings.keyboardFont,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "${activeKeyboardFont.name} • ${KeyboardFontRegistry.apply(previewSample, keyboardFontStyleId)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(KeyboardFontRegistry.allStyles, key = { it.id }) { styleOption ->
+                                val isSelected = styleOption.id == keyboardFontStyleId
+                                val chipPreview = remember(previewSample, styleOption.id) {
+                                    styleOption.transform(previewSample.take(10))
+                                }
+                                Surface(
+                                    onClick = { onSelectKeyboardFont(styleOption.id) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("kb_font_${styleOption.id}")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Text(
+                                            text = chipPreview,
+                                            fontSize = 13.sp,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = styleOption.name,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.sp,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Input Bar
             Surface(
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
@@ -572,16 +671,48 @@ fun IndividualChatScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = { showEmojiDrawer = !showEmojiDrawer }) {
+                        IconButton(onClick = {
+                            showEmojiDrawer = !showEmojiDrawer
+                            if (showEmojiDrawer) showKeyboardFontStrip = false
+                        }) {
                             Icon(Icons.Rounded.SentimentSatisfied, contentDescription = strings.emojis)
+                        }
+                        IconButton(
+                            enabled = !isBlocked,
+                            onClick = {
+                                showKeyboardFontStrip = !showKeyboardFontStrip
+                                if (showKeyboardFontStrip) showEmojiDrawer = false
+                            },
+                            modifier = Modifier.testTag("toggle_keyboard_font_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.TextFormat,
+                                contentDescription = strings.keyboardFont,
+                                tint = if (showKeyboardFontStrip || keyboardFontStyleId != "normal") {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
                         }
                         OutlinedTextField(
                             value = inputText,
                             onValueChange = { inputText = it },
-                            placeholder = { Text(strings.typeMessage) },
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = chatFontFamily),
+                            placeholder = {
+                                Text(
+                                    if (keyboardFontStyleId != "normal") {
+                                        "${activeKeyboardFont.name} • ${strings.typeMessage}"
+                                    } else {
+                                        strings.typeMessage
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             maxLines = 4,
                             enabled = !isBlocked,
                             shape = RoundedCornerShape(24.dp),
@@ -631,11 +762,12 @@ fun IndividualChatScreen(
                                 onClick = {
                                     val text = inputText.trim()
                                     if (text.isNotEmpty()) {
+                                        val styledText = KeyboardFontRegistry.apply(text, keyboardFontStyleId)
                                         if (editingTarget != null) {
-                                            onEditMessage(editingTarget!!.message.id, text)
+                                            onEditMessage(editingTarget!!.message.id, styledText)
                                             editingTarget = null
                                         } else {
-                                            onSendMessage(MessageType.TEXT, text, null, null, 0L, null, replyTarget)
+                                            onSendMessage(MessageType.TEXT, styledText, null, null, 0L, null, replyTarget)
                                             replyTarget = null
                                         }
                                         inputText = ""

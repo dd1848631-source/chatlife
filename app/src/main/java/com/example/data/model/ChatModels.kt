@@ -47,9 +47,97 @@ enum class ThemeCategory(val labelEn: String, val labelHi: String) {
     LUXURY("Luxury", "लक्ज़री")
 }
 
-enum class AppLanguage(val code: String, val displayName: String) {
-    EN("en", "English"),
-    HI("hi", "हिन्दी")
+enum class LanguageRegion(val label: String) {
+    ALL("All"),
+    SOUTH_ASIA("India & South Asia"),
+    ASIA_PACIFIC("Asia & Pacific"),
+    EUROPE("Europe"),
+    MIDDLE_EAST("Middle East"),
+    AFRICA("Africa"),
+    AMERICAS("Americas")
+}
+
+enum class AppLanguage(
+    val code: String,
+    val displayName: String,
+    val englishName: String,
+    val countryHint: String,
+    val flag: String,
+    val region: LanguageRegion,
+    val isRtl: Boolean = false
+) {
+    // Global & Americas
+    EN("en", "English", "English", "Global / USA / UK / India", "🌐", LanguageRegion.AMERICAS),
+    ES("es", "Español", "Spanish", "Spain, Mexico, Latin America", "🇪🇸", LanguageRegion.AMERICAS),
+    PT("pt", "Português", "Portuguese", "Brazil, Portugal", "🇧🇷", LanguageRegion.AMERICAS),
+    FR("fr", "Français", "French", "France, Canada, Africa", "🇫🇷", LanguageRegion.EUROPE),
+    DE("de", "Deutsch", "German", "Germany, Austria, Switzerland", "🇩🇪", LanguageRegion.EUROPE),
+
+    // India & South Asia
+    HI("hi", "हिन्दी", "Hindi", "India", "🇮🇳", LanguageRegion.SOUTH_ASIA),
+    BN("bn", "বাংলা", "Bengali", "India, Bangladesh", "🇧🇩", LanguageRegion.SOUTH_ASIA),
+    MR("mr", "मराठी", "Marathi", "India", "🇮🇳", LanguageRegion.SOUTH_ASIA),
+    TE("te", "తెలుగు", "Telugu", "India", "🇮🇳", LanguageRegion.SOUTH_ASIA),
+    TA("ta", "தமிழ்", "Tamil", "India, Sri Lanka, Singapore", "🇮🇳", LanguageRegion.SOUTH_ASIA),
+    GU("gu", "ગુજરાતી", "Gujarati", "India", "🇮🇳", LanguageRegion.SOUTH_ASIA),
+    KN("kn", "ಕನ್ನಡ", "Kannada", "India", "🇮🇳", LanguageRegion.SOUTH_ASIA),
+    ML("ml", "മലയാളം", "Malayalam", "India", "🇮🇳", LanguageRegion.SOUTH_ASIA),
+    PA("pa", "ਪੰਜਾਬੀ", "Punjabi", "India, Pakistan", "🇮🇳", LanguageRegion.SOUTH_ASIA),
+    OR("or", "ଓଡ଼ିଆ", "Odia", "India", "🇮🇳", LanguageRegion.SOUTH_ASIA),
+    AS("as", "অসমীয়া", "Assamese", "India", "🇮🇳", LanguageRegion.SOUTH_ASIA),
+    UR("ur", "اردو", "Urdu", "Pakistan, India", "🇵🇰", LanguageRegion.SOUTH_ASIA, isRtl = true),
+    NE("ne", "नेपाली", "Nepali", "Nepal, India", "🇳🇵", LanguageRegion.SOUTH_ASIA),
+    SI("si", "සිංහල", "Sinhala", "Sri Lanka", "🇱🇰", LanguageRegion.SOUTH_ASIA),
+
+    // Asia & Pacific
+    ZH("zh", "中文 (简体)", "Chinese (Simplified)", "China, Singapore", "🇨🇳", LanguageRegion.ASIA_PACIFIC),
+    ZH_TW("zh-TW", "中文 (繁體)", "Chinese (Traditional)", "Taiwan, Hong Kong", "🇹🇼", LanguageRegion.ASIA_PACIFIC),
+    JA("ja", "日本語", "Japanese", "Japan", "🇯🇵", LanguageRegion.ASIA_PACIFIC),
+    KO("ko", "한국어", "Korean", "South Korea", "🇰🇷", LanguageRegion.ASIA_PACIFIC),
+    ID("id", "Bahasa Indonesia", "Indonesian", "Indonesia", "🇮🇩", LanguageRegion.ASIA_PACIFIC),
+    MS("ms", "Bahasa Melayu", "Malay", "Malaysia, Brunei", "🇲🇾", LanguageRegion.ASIA_PACIFIC),
+    FIL("fil", "Filipino", "Filipino / Tagalog", "Philippines", "🇵🇭", LanguageRegion.ASIA_PACIFIC),
+    VI("vi", "Tiếng Việt", "Vietnamese", "Vietnam", "🇻🇳", LanguageRegion.ASIA_PACIFIC),
+    TH("th", "ไทย", "Thai", "Thailand", "🇹🇭", LanguageRegion.ASIA_PACIFIC),
+    MY("my", "မြန်မာ", "Burmese", "Myanmar", "🇲🇲", LanguageRegion.ASIA_PACIFIC),
+    KM("km", "ខ្មែរ", "Khmer", "Cambodia", "🇰🇭", LanguageRegion.ASIA_PACIFIC),
+    KK("kk", "Қазақша", "Kazakh", "Kazakhstan", "🇰🇿", LanguageRegion.ASIA_PACIFIC),
+    UZ("uz", "Oʻzbekcha", "Uzbek", "Uzbekistan", "🇺🇿", LanguageRegion.ASIA_PACIFIC),
+    AZ("az", "Azərbaycan", "Azerbaijani", "Azerbaijan", "🇦🇿", LanguageRegion.ASIA_PACIFIC),
+
+    // Middle East & North Africa
+    AR("ar", "العربية", "Arabic", "Saudi Arabia, UAE, Egypt, MENA", "🇸🇦", LanguageRegion.MIDDLE_EAST, isRtl = true),
+    FA("fa", "فارسی", "Persian (Farsi)", "Iran, Afghanistan", "🇮🇷", LanguageRegion.MIDDLE_EAST, isRtl = true),
+    PS("ps", "پښتو", "Pashto", "Afghanistan, Pakistan", "🇦🇫", LanguageRegion.MIDDLE_EAST, isRtl = true),
+    TR("tr", "Türkçe", "Turkish", "Turkey, Cyprus", "🇹🇷", LanguageRegion.MIDDLE_EAST),
+    HE("he", "עברית", "Hebrew", "Israel", "🇮🇱", LanguageRegion.MIDDLE_EAST, isRtl = true),
+
+    // Europe
+    IT("it", "Italiano", "Italian", "Italy, Switzerland", "🇮🇹", LanguageRegion.EUROPE),
+    NL("nl", "Nederlands", "Dutch", "Netherlands, Belgium", "🇳🇱", LanguageRegion.EUROPE),
+    RU("ru", "Русский", "Russian", "Russia, Belarus, Central Asia", "🇷🇺", LanguageRegion.EUROPE),
+    UK("uk", "Українська", "Ukrainian", "Ukraine", "🇺🇦", LanguageRegion.EUROPE),
+    PL("pl", "Polski", "Polish", "Poland", "🇵🇱", LanguageRegion.EUROPE),
+    CS("cs", "Čeština", "Czech", "Czechia", "🇨🇿", LanguageRegion.EUROPE),
+    SK("sk", "Slovenčina", "Slovak", "Slovakia", "🇸🇰", LanguageRegion.EUROPE),
+    HU("hu", "Magyar", "Hungarian", "Hungary", "🇭🇺", LanguageRegion.EUROPE),
+    RO("ro", "Română", "Romanian", "Romania, Moldova", "🇷🇴", LanguageRegion.EUROPE),
+    BG("bg", "Български", "Bulgarian", "Bulgaria", "🇧🇬", LanguageRegion.EUROPE),
+    EL("el", "Ελληνικά", "Greek", "Greece, Cyprus", "🇬🇷", LanguageRegion.EUROPE),
+    SV("sv", "Svenska", "Swedish", "Sweden", "🇸🇪", LanguageRegion.EUROPE),
+    NB("nb", "Norsk", "Norwegian", "Norway", "🇳🇴", LanguageRegion.EUROPE),
+    DA("da", "Dansk", "Danish", "Denmark", "🇩🇰", LanguageRegion.EUROPE),
+    FI("fi", "Suomi", "Finnish", "Finland", "🇫🇮", LanguageRegion.EUROPE),
+    HR("hr", "Hrvatski", "Croatian", "Croatia", "🇭🇷", LanguageRegion.EUROPE),
+    SR("sr", "Српски", "Serbian", "Serbia", "🇷🇸", LanguageRegion.EUROPE),
+    CA("ca", "Català", "Catalan", "Spain (Catalonia), Andorra", "🇪🇸", LanguageRegion.EUROPE),
+
+    // Africa
+    SW("sw", "Kiswahili", "Swahili", "Kenya, Tanzania, East Africa", "🇰🇪", LanguageRegion.AFRICA),
+    AF("af", "Afrikaans", "Afrikaans", "South Africa, Namibia", "🇿🇦", LanguageRegion.AFRICA),
+    HA("ha", "Hausa", "Hausa", "Nigeria, Niger, West Africa", "🇳🇬", LanguageRegion.AFRICA),
+    YO("yo", "Yorùbá", "Yoruba", "Nigeria, Benin", "🇳🇬", LanguageRegion.AFRICA),
+    AM("am", "አማርኛ", "Amharic", "Ethiopia", "🇪🇹", LanguageRegion.AFRICA)
 }
 
 @Entity(
@@ -213,7 +301,64 @@ data class ChatCustomizationPrefs(
     val bubbleShape: BubbleShapeType = BubbleShapeType.TAIL,
     val wallpaper: WallpaperType = WallpaperType.NONE,
     val selectedFontId: String = "plus_jakarta_sans",
-    val fontSizeScale: Float = 1.0f
+    val fontSizeScale: Float = 1.0f,
+    val keyboardFontStyleId: String = "normal"
+)
+
+@Entity(
+    tableName = "reels",
+    indices = [Index(value = ["createdAtMs"])]
+)
+data class ReelEntity(
+    @PrimaryKey val id: String,
+    val authorUserId: String,
+    val videoPath: String,
+    val caption: String = "",
+    val musicLabel: String = "",
+    val fontStyleId: String = "plus_jakarta_sans",
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "reel_likes",
+    primaryKeys = ["reelId", "userId"],
+    indices = [Index(value = ["reelId"])]
+)
+data class ReelLikeEntity(
+    val reelId: String,
+    val userId: String,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "reel_comments",
+    indices = [Index(value = ["reelId", "createdAtMs"])]
+)
+data class ReelCommentEntity(
+    @PrimaryKey val id: String,
+    val reelId: String,
+    val authorUserId: String,
+    val text: String,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+data class ReelUiItem(
+    val reel: ReelEntity,
+    val authorName: String,
+    val authorUsername: String,
+    val authorPhotoUri: String?,
+    val likeCount: Int = 0,
+    val commentCount: Int = 0,
+    val isLikedByMe: Boolean = false,
+    val isMine: Boolean = false
+)
+
+data class ReelCommentUiItem(
+    val comment: ReelCommentEntity,
+    val authorName: String,
+    val authorUsername: String,
+    val authorPhotoUri: String?,
+    val isMine: Boolean = false
 )
 
 data class PrivacySettings(
