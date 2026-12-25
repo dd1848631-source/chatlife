@@ -76,6 +76,8 @@ import com.example.data.model.ConversationListItem
 import com.example.data.model.ReelCommentUiItem
 import com.example.data.model.ReelUiItem
 import com.example.data.reels.AutoReelsCatalog
+import com.example.data.reels.ReelSong
+import com.example.data.reels.SongCatalog
 import com.example.ui.components.KeyboardFontRegistry
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.formatConversationTime
@@ -285,7 +287,10 @@ fun ReelMoreOptionsSheet(
     onToggleAutoScroll: (Boolean) -> Unit,
     onToggleCleanView: (Boolean) -> Unit,
     onNotInterested: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    isSongSaved: Boolean = false,
+    onToggleSaveSong: (() -> Unit)? = null,
+    onOpenSong: (() -> Unit)? = null
 ) {
     val strings = LocalStrings.current
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -381,6 +386,21 @@ fun ReelMoreOptionsSheet(
                 Switch(checked = cleanViewEnabled, onCheckedChange = onToggleCleanView)
             }
 
+            if (onOpenSong != null) {
+                SheetMenuRow(
+                    icon = Icons.Rounded.MusicNote,
+                    label = "Listen & view song",
+                    onClick = { onOpenSong(); onDismiss() }
+                )
+            }
+            if (onToggleSaveSong != null) {
+                SheetMenuRow(
+                    icon = if (isSongSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                    label = if (isSongSaved) "Song saved (tap to remove)" else "Save song",
+                    onClick = { onToggleSaveSong(); onDismiss() }
+                )
+            }
+
             if (!item.isMine) {
                 SheetMenuRow(
                     icon = Icons.Rounded.ThumbDown,
@@ -459,13 +479,14 @@ private fun SheetMenuRow(
 fun CreateReelSheet(
     isBusy: Boolean,
     defaultFontId: String,
+    preselectedSong: ReelSong? = null,
     onDismiss: () -> Unit,
     onSubmit: (videoUri: Uri, caption: String, musicLabel: String, fontStyleId: String) -> Unit
 ) {
     val strings = LocalStrings.current
     var selectedVideoUri by remember { mutableStateOf<Uri?>(null) }
     var caption by remember { mutableStateOf("") }
-    var musicLabel by remember { mutableStateOf("") }
+    var musicLabel by remember(preselectedSong) { mutableStateOf(preselectedSong?.label ?: "") }
     var selectedFontId by remember { mutableStateOf(defaultFontId) }
 
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -519,6 +540,22 @@ fun CreateReelSheet(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             )
+
+            Text("Free Trending Songs", style = MaterialTheme.typography.labelLarge)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(SongCatalog.songs, key = { it.id }) { song ->
+                    val selected = musicLabel == song.label
+                    FilterChip(
+                        selected = selected,
+                        onClick = { musicLabel = song.label },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.MusicNote, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = { Text(song.title, maxLines = 1) },
+                        modifier = Modifier.height(48.dp)
+                    )
+                }
+            }
 
             Text(strings.selectCaptionFont, style = MaterialTheme.typography.labelLarge)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

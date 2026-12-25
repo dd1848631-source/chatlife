@@ -58,6 +58,17 @@ class PreferencesRepository(private val context: Context) {
         val FOLLOWED_CREATORS = stringSetPreferencesKey("followed_creators")
         val REEL_PLAYBACK_SPEED = floatPreferencesKey("reel_playback_speed")
         val REEL_AUTO_SCROLL = booleanPreferencesKey("reel_auto_scroll")
+
+        val SAVED_SONG_IDS = stringSetPreferencesKey("saved_song_ids")
+        val PROFILE_SONG_ID = stringPreferencesKey("profile_song_id")
+        val PROFILE_WEBSITE = stringPreferencesKey("profile_website")
+
+        val SAVED_POST_IDS = stringSetPreferencesKey("saved_post_ids")
+        val SEEN_STORY_IDS = stringSetPreferencesKey("seen_story_ids")
+
+        val GITHUB_UPDATE_REPO = stringPreferencesKey("github_update_repo")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val LAST_SKIPPED_UPDATE_TAG = stringPreferencesKey("last_skipped_update_tag")
     }
 
     val currentUserId: Flow<String?> = context.chatVibeDataStore.data.map { it[Keys.CURRENT_USER_ID] }
@@ -122,6 +133,38 @@ class PreferencesRepository(private val context: Context) {
 
     val reelAutoScroll: Flow<Boolean> = context.chatVibeDataStore.data.map { prefs ->
         prefs[Keys.REEL_AUTO_SCROLL] ?: false
+    }
+
+    val savedSongIds: Flow<Set<String>> = context.chatVibeDataStore.data.map { prefs ->
+        prefs[Keys.SAVED_SONG_IDS] ?: emptySet()
+    }
+
+    val profileSongId: Flow<String?> = context.chatVibeDataStore.data.map { prefs ->
+        prefs[Keys.PROFILE_SONG_ID]
+    }
+
+    val profileWebsite: Flow<String> = context.chatVibeDataStore.data.map { prefs ->
+        prefs[Keys.PROFILE_WEBSITE] ?: ""
+    }
+
+    val savedPostIds: Flow<Set<String>> = context.chatVibeDataStore.data.map { prefs ->
+        prefs[Keys.SAVED_POST_IDS] ?: emptySet()
+    }
+
+    val seenStoryIds: Flow<Set<String>> = context.chatVibeDataStore.data.map { prefs ->
+        prefs[Keys.SEEN_STORY_IDS] ?: emptySet()
+    }
+
+    val githubUpdateRepo: Flow<String> = context.chatVibeDataStore.data.map { prefs ->
+        prefs[Keys.GITHUB_UPDATE_REPO] ?: com.example.update.AppUpdateConfig.DEFAULT_GITHUB_REPO
+    }
+
+    val autoCheckUpdates: Flow<Boolean> = context.chatVibeDataStore.data.map { prefs ->
+        prefs[Keys.AUTO_CHECK_UPDATES] ?: true
+    }
+
+    val lastSkippedUpdateTag: Flow<String?> = context.chatVibeDataStore.data.map { prefs ->
+        prefs[Keys.LAST_SKIPPED_UPDATE_TAG]
     }
 
     suspend fun setCurrentUserId(userId: String?) {
@@ -224,6 +267,79 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setReelAutoScroll(enabled: Boolean) {
         context.chatVibeDataStore.edit { prefs ->
             prefs[Keys.REEL_AUTO_SCROLL] = enabled
+        }
+    }
+
+    suspend fun toggleSavedSong(songId: String): Boolean {
+        var nowSaved = false
+        context.chatVibeDataStore.edit { prefs ->
+            val current = prefs[Keys.SAVED_SONG_IDS]?.toMutableSet() ?: mutableSetOf()
+            if (current.contains(songId)) {
+                current.remove(songId)
+                nowSaved = false
+            } else {
+                current.add(songId)
+                nowSaved = true
+            }
+            prefs[Keys.SAVED_SONG_IDS] = current
+        }
+        return nowSaved
+    }
+
+    suspend fun setProfileSongId(songId: String?) {
+        context.chatVibeDataStore.edit { prefs ->
+            if (songId.isNullOrBlank()) prefs.remove(Keys.PROFILE_SONG_ID)
+            else prefs[Keys.PROFILE_SONG_ID] = songId
+        }
+    }
+
+    suspend fun setProfileWebsite(website: String) {
+        context.chatVibeDataStore.edit { prefs ->
+            prefs[Keys.PROFILE_WEBSITE] = website.trim().take(120)
+        }
+    }
+
+    suspend fun toggleSavedPost(postId: String): Boolean {
+        var nowSaved = false
+        context.chatVibeDataStore.edit { prefs ->
+            val current = prefs[Keys.SAVED_POST_IDS]?.toMutableSet() ?: mutableSetOf()
+            if (current.contains(postId)) {
+                current.remove(postId)
+                nowSaved = false
+            } else {
+                current.add(postId)
+                nowSaved = true
+            }
+            prefs[Keys.SAVED_POST_IDS] = current
+        }
+        return nowSaved
+    }
+
+    suspend fun markStorySeen(storyId: String) {
+        context.chatVibeDataStore.edit { prefs ->
+            val current = prefs[Keys.SEEN_STORY_IDS]?.toMutableSet() ?: mutableSetOf()
+            if (current.add(storyId)) {
+                prefs[Keys.SEEN_STORY_IDS] = current
+            }
+        }
+    }
+
+    suspend fun setGithubUpdateRepo(repo: String) {
+        context.chatVibeDataStore.edit { prefs ->
+            prefs[Keys.GITHUB_UPDATE_REPO] = repo.trim()
+        }
+    }
+
+    suspend fun setAutoCheckUpdates(enabled: Boolean) {
+        context.chatVibeDataStore.edit { prefs ->
+            prefs[Keys.AUTO_CHECK_UPDATES] = enabled
+        }
+    }
+
+    suspend fun setLastSkippedUpdateTag(tag: String?) {
+        context.chatVibeDataStore.edit { prefs ->
+            if (tag.isNullOrBlank()) prefs.remove(Keys.LAST_SKIPPED_UPDATE_TAG)
+            else prefs[Keys.LAST_SKIPPED_UPDATE_TAG] = tag.trim()
         }
     }
 }

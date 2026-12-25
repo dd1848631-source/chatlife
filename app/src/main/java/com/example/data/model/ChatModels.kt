@@ -361,6 +361,64 @@ data class ReelCommentUiItem(
     val isMine: Boolean = false
 )
 
+@Entity(
+    tableName = "posts",
+    indices = [Index(value = ["createdAtMs"])]
+)
+data class PostEntity(
+    @PrimaryKey val id: String,
+    val authorUserId: String,
+    val imagePath: String,
+    val caption: String = "",
+    val songId: String? = null,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "post_likes",
+    primaryKeys = ["postId", "userId"],
+    indices = [Index(value = ["postId"])]
+)
+data class PostLikeEntity(
+    val postId: String,
+    val userId: String,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+data class PostUiItem(
+    val post: PostEntity,
+    val authorName: String,
+    val authorUsername: String,
+    val authorPhotoUri: String?,
+    val likeCount: Int = 0,
+    val isLikedByMe: Boolean = false,
+    val isMine: Boolean = false,
+    val location: String = "",
+    val isAuto: Boolean = false
+)
+
+@Entity(
+    tableName = "stories",
+    indices = [Index(value = ["createdAtMs"])]
+)
+data class StoryEntity(
+    @PrimaryKey val id: String,
+    val authorUserId: String,
+    val imagePath: String,
+    val caption: String = "",
+    val songId: String? = null,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+data class StoryUiItem(
+    val story: StoryEntity,
+    val authorName: String,
+    val authorUsername: String,
+    val authorPhotoUri: String?,
+    val isMine: Boolean = false,
+    val isAuto: Boolean = false
+)
+
 data class PrivacySettings(
     val showOnlineStatus: Boolean = true,
     val showLastSeen: Boolean = true,

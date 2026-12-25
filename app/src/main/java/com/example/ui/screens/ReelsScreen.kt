@@ -1,8 +1,6 @@
 package com.example.ui.screens
 
-import android.media.MediaPlayer
 import android.net.Uri
-import android.widget.VideoView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -62,7 +60,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -87,13 +84,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.ConversationListItem
 import com.example.data.model.ReelCommentUiItem
 import com.example.data.model.ReelUiItem
 import com.example.data.reels.AutoReelsCatalog
+import com.example.data.reels.ReelSong
+import com.example.data.reels.SongCatalog
 import com.example.ui.components.KeyboardFontRegistry
+import com.example.ui.components.ReelVideoPlayer
 import com.example.ui.components.UserAvatar
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.theme.ChatVibeFontRegistry
@@ -114,6 +113,8 @@ fun ReelsScreen(
     reels: List<ReelUiItem>,
     conversations: List<ConversationListItem>,
     savedReelIds: Set<String>,
+    savedSongIds: Set<String>,
+    profileSongId: String?,
     followedCreators: Set<String>,
     playbackSpeed: Float,
     autoScrollEnabled: Boolean,
@@ -124,6 +125,8 @@ fun ReelsScreen(
     onDeleteReel: (String) -> Unit,
     onToggleLike: (String) -> Unit,
     onToggleSaveReel: (String) -> Unit,
+    onToggleSaveSong: (songId: String, songTitle: String) -> Unit,
+    onSetProfileSong: (songId: String, songTitle: String) -> Unit,
     onToggleFollowCreator: (String) -> Unit,
     onSetPlaybackSpeed: (Float) -> Unit,
     onSetAutoScroll: (Boolean) -> Unit,
@@ -141,13 +144,21 @@ fun ReelsScreen(
     var selectedFilter by remember { mutableStateOf(ReelFeedFilter.FOR_YOU) }
     var showFilterMenu by remember { mutableStateOf(false) }
     var showCreateSheet by remember { mutableStateOf(false) }
+    var preselectedSongForCreate by remember { mutableStateOf<ReelSong?>(null) }
     var activeCommentsReel by remember { mutableStateOf<ReelUiItem?>(null) }
     var activeShareReel by remember { mutableStateOf<ReelUiItem?>(null) }
     var activeMoreReel by remember { mutableStateOf<ReelUiItem?>(null) }
+    var activeCreatorReel by remember { mutableStateOf<ReelUiItem?>(null) }
+    var activeSong by remember { mutableStateOf<ReelSong?>(null) }
     var pendingDeleteReel by remember { mutableStateOf<ReelUiItem?>(null) }
+    var pendingJumpReelId by remember { mutableStateOf<String?>(null) }
     var isMuted by remember { mutableStateOf(false) }
     var cleanViewEnabled by remember { mutableStateOf(false) }
     val hiddenReelIds = remember { mutableStateListOf<String>() }
+
+    val modalOpen = activeCommentsReel != null || activeShareReel != null ||
+        activeMoreReel != null || activeCreatorReel != null ||
+        activeSong != null || showCreateSheet || pendingDeleteReel != null
 
     val displayedReels = remember(reels, selectedFilter, savedReelIds, followedCreators, hiddenReelIds.size) {
         val visible = reels.filterNot { it.reel.id in hiddenReelIds }
@@ -213,6 +224,7 @@ fun ReelsScreen(
                         Button(
                             onClick = {
                                 if (selectedFilter == ReelFeedFilter.MINE || selectedFilter == ReelFeedFilter.FOR_YOU) {
+                                    preselectedSongForCreate = null
                                     showCreateSheet = true
                                 } else {
                                     selectedFilter = ReelFeedFilter.FOR_YOU
@@ -235,6 +247,15 @@ fun ReelsScreen(
         } else {
             val pagerState = rememberPagerState(pageCount = { displayedReels.size })
 
+            LaunchedEffect(pendingJumpReelId, displayedReels) {
+                val targetId = pendingJumpReelId ?: return@LaunchedEffect
+                val index = displayedReels.indexOfFirst { it.reel.id == targetId }
+                if (index >= 0) {
+                    pagerState.scrollToPage(index)
+                }
+                pendingJumpReelId = null
+            }
+
             LaunchedEffect(pagerState.currentPage, displayedReels.size, selectedFilter) {
                 if (selectedFilter == ReelFeedFilter.FOR_YOU &&
                     displayedReels.isNotEmpty() &&
@@ -251,11 +272,18 @@ fun ReelsScreen(
             ) { page ->
                 val item = displayedReels.getOrNull(page) ?: return@VerticalPager
                 val isCurrentPage = pagerState.currentPage == page
+                val linkedSong = remember(item.reel.id, item.reel.musicLabel) {
+                    AutoReelsCatalog.findTemplateByReelIdOrUrl(item.reel.id, item.reel.videoPath)
+                        ?.let { SongCatalog.byId(it.songId) }
+                        ?: SongCatalog.findByMusicLabel(item.reel.musicLabel)
+                }
                 InstagramReelPage(
                     item = item,
-                    isActive = isCurrentPage,
+                    linkedSong = linkedSong,
+                    isActive = isCurrentPage && !modalOpen,
                     isMuted = isMuted,
                     isSaved = item.reel.id in savedReelIds,
+                    isSongSaved = linkedSong.id in savedSongIds,
                     isFollowing = item.authorUsername in followedCreators,
                     playbackSpeed = playbackSpeed,
                     autoScrollEnabled = autoScrollEnabled,
@@ -264,6 +292,8 @@ fun ReelsScreen(
                     onLike = { onToggleLike(item.reel.id) },
                     onToggleSave = { onToggleSaveReel(item.reel.id) },
                     onToggleFollow = { onToggleFollowCreator(item.authorUsername) },
+                    onOpenCreator = { activeCreatorReel = item },
+                    onOpenSong = { activeSong = linkedSong },
                     onOpenComments = { activeCommentsReel = item },
                     onOpenShare = { activeShareReel = item },
                     onOpenMore = { activeMoreReel = item },
@@ -364,7 +394,10 @@ fun ReelsScreen(
                     }
                 }
                 IconButton(
-                    onClick = { showCreateSheet = true },
+                    onClick = {
+                        preselectedSongForCreate = null
+                        showCreateSheet = true
+                    },
                     modifier = Modifier.size(48.dp).testTag("post_reel_button")
                 ) {
                     Icon(
@@ -382,10 +415,68 @@ fun ReelsScreen(
         CreateReelSheet(
             isBusy = isBusy,
             defaultFontId = defaultFontId,
-            onDismiss = { showCreateSheet = false },
+            preselectedSong = preselectedSongForCreate,
+            onDismiss = {
+                showCreateSheet = false
+                preselectedSongForCreate = null
+            },
             onSubmit = { videoUri, caption, musicLabel, fontStyleId ->
                 onCreateReel(videoUri, caption, musicLabel, fontStyleId)
                 showCreateSheet = false
+                preselectedSongForCreate = null
+            }
+        )
+    }
+
+    activeCreatorReel?.let { reelItem ->
+        val creatorReels = remember(reels, reelItem.authorUsername) {
+            reels.filter { it.authorUsername == reelItem.authorUsername }
+        }
+        CreatorProfileSheet(
+            creatorName = reelItem.authorName,
+            creatorUsername = reelItem.authorUsername,
+            creatorPhotoUri = reelItem.authorPhotoUri,
+            creatorReels = creatorReels,
+            isMine = reelItem.isMine,
+            isFollowing = reelItem.authorUsername in followedCreators,
+            onDismiss = { activeCreatorReel = null },
+            onToggleFollow = { onToggleFollowCreator(reelItem.authorUsername) },
+            onOpenSong = { song ->
+                activeCreatorReel = null
+                activeSong = song
+            },
+            onSelectReel = { selected ->
+                activeCreatorReel = null
+                selectedFilter = ReelFeedFilter.FOR_YOU
+                pendingJumpReelId = selected.reel.id
+            }
+        )
+    }
+
+    activeSong?.let { song ->
+        val matchingReels = remember(reels, song.id, song.title) {
+            reels.filter { item ->
+                val tpl = AutoReelsCatalog.findTemplateByReelIdOrUrl(item.reel.id, item.reel.videoPath)
+                tpl?.songId == song.id || item.reel.musicLabel.contains(song.title, ignoreCase = true)
+            }
+        }
+        SongDetailSheet(
+            song = song,
+            isSaved = song.id in savedSongIds,
+            isProfileSong = profileSongId == song.id,
+            reelsUsingSong = matchingReels,
+            onDismiss = { activeSong = null },
+            onToggleSaveSong = { onToggleSaveSong(song.id, song.title) },
+            onSetProfileSong = { onSetProfileSong(song.id, song.title) },
+            onUseAudio = {
+                activeSong = null
+                preselectedSongForCreate = song
+                showCreateSheet = true
+            },
+            onSelectReel = { selected ->
+                activeSong = null
+                selectedFilter = ReelFeedFilter.FOR_YOU
+                pendingJumpReelId = selected.reel.id
             }
         )
     }
@@ -427,6 +518,11 @@ fun ReelsScreen(
     }
 
     activeMoreReel?.let { reelItem ->
+        val song = remember(reelItem.reel.id, reelItem.reel.musicLabel) {
+            AutoReelsCatalog.findTemplateByReelIdOrUrl(reelItem.reel.id, reelItem.reel.videoPath)
+                ?.let { SongCatalog.byId(it.songId) }
+                ?: SongCatalog.findByMusicLabel(reelItem.reel.musicLabel)
+        }
         ReelMoreOptionsSheet(
             item = reelItem,
             isSaved = reelItem.reel.id in savedReelIds,
@@ -449,7 +545,10 @@ fun ReelsScreen(
                 hiddenReelIds.add(reelItem.reel.id)
                 onShowMessage(strings.reelHiddenToast)
             },
-            onDelete = { pendingDeleteReel = reelItem }
+            onDelete = { pendingDeleteReel = reelItem },
+            isSongSaved = song.id in savedSongIds,
+            onToggleSaveSong = { onToggleSaveSong(song.id, song.title) },
+            onOpenSong = { activeSong = song }
         )
     }
 
@@ -474,9 +573,11 @@ fun ReelsScreen(
 @Composable
 private fun InstagramReelPage(
     item: ReelUiItem,
+    linkedSong: ReelSong,
     isActive: Boolean,
     isMuted: Boolean,
     isSaved: Boolean,
+    isSongSaved: Boolean,
     isFollowing: Boolean,
     playbackSpeed: Float,
     autoScrollEnabled: Boolean,
@@ -485,6 +586,8 @@ private fun InstagramReelPage(
     onLike: () -> Unit,
     onToggleSave: () -> Unit,
     onToggleFollow: () -> Unit,
+    onOpenCreator: () -> Unit,
+    onOpenSong: () -> Unit,
     onOpenComments: () -> Unit,
     onOpenShare: () -> Unit,
     onOpenMore: () -> Unit,
@@ -505,9 +608,6 @@ private fun InstagramReelPage(
     var showMuteIndicator by remember { mutableStateOf(false) }
     var captionExpanded by remember { mutableStateOf(false) }
     var progress by remember(item.reel.id) { mutableFloatStateOf(0f) }
-
-    var mediaPlayerRef by remember { mutableStateOf<MediaPlayer?>(null) }
-    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
 
     val isRemote = remember(item.reel.videoPath) { AutoReelsCatalog.isRemoteVideo(item.reel.videoPath) }
     val videoFile = remember(item.reel.videoPath, isRemote) {
@@ -531,47 +631,6 @@ private fun InstagramReelPage(
         }
     }
 
-    LaunchedEffect(isMuted, mediaPlayerRef) {
-        val vol = if (isMuted) 0f else 1f
-        runCatching { mediaPlayerRef?.setVolume(vol, vol) }
-    }
-
-    LaunchedEffect(autoScrollEnabled, mediaPlayerRef) {
-        runCatching { mediaPlayerRef?.isLooping = !autoScrollEnabled }
-    }
-
-    LaunchedEffect(playbackSpeed, shouldPlay, mediaPlayerRef) {
-        if (shouldPlay) {
-            runCatching {
-                mediaPlayerRef?.let { mp ->
-                    val params = mp.playbackParams
-                    params.speed = playbackSpeed.coerceIn(0.5f, 2.0f)
-                    mp.playbackParams = params
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(shouldPlay, videoViewRef) {
-        val vv = videoViewRef ?: return@LaunchedEffect
-        runCatching {
-            if (shouldPlay) vv.start() else vv.pause()
-        }
-    }
-
-    // Smooth Instagram-style bottom progress bar polling
-    LaunchedEffect(shouldPlay, videoViewRef, isBuffering) {
-        while (shouldPlay && !isBuffering) {
-            val vv = videoViewRef
-            if (vv != null) {
-                val dur = runCatching { vv.duration }.getOrDefault(0)
-                val pos = runCatching { vv.currentPosition }.getOrDefault(0)
-                if (dur > 0) progress = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
-            }
-            delay(120L)
-        }
-    }
-
     LaunchedEffect(showHeartBurst) {
         if (showHeartBurst) {
             delay(750L)
@@ -583,14 +642,6 @@ private fun InstagramReelPage(
         if (showMuteIndicator) {
             delay(850L)
             showMuteIndicator = false
-        }
-    }
-
-    DisposableEffect(item.reel.id) {
-        onDispose {
-            runCatching { videoViewRef?.stopPlayback() }
-            mediaPlayerRef = null
-            videoViewRef = null
         }
     }
 
@@ -627,54 +678,21 @@ private fun InstagramReelPage(
             }
     ) {
         if (canPlay && !hasPlaybackError) {
-            androidx.compose.runtime.key(item.reel.id, retryToken) {
-                AndroidView(
-                    factory = { ctx ->
-                        VideoView(ctx).apply {
-                            setVideoURI(videoUri)
-                            setOnPreparedListener { mp ->
-                                mp.isLooping = !autoScrollEnabled
-                                val vol = if (isMuted) 0f else 1f
-                                mp.setVolume(vol, vol)
-                                runCatching {
-                                    mp.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT)
-                                }
-                                mediaPlayerRef = mp
-                                isBuffering = false
-                                if (shouldPlay) {
-                                    start()
-                                    if (playbackSpeed != 1.0f) {
-                                        runCatching {
-                                            val params = mp.playbackParams
-                                            params.speed = playbackSpeed.coerceIn(0.5f, 2.0f)
-                                            mp.playbackParams = params
-                                        }
-                                    }
-                                }
-                            }
-                            setOnCompletionListener {
-                                if (autoScrollEnabled) onAutoScrollNext()
-                            }
-                            setOnInfoListener { _, what, _ ->
-                                when (what) {
-                                    MediaPlayer.MEDIA_INFO_BUFFERING_START -> isBuffering = true
-                                    MediaPlayer.MEDIA_INFO_BUFFERING_END,
-                                    MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> isBuffering = false
-                                }
-                                false
-                            }
-                            setOnErrorListener { _, _, _ ->
-                                isBuffering = false
-                                hasPlaybackError = true
-                                true
-                            }
-                            videoViewRef = this
-                        }
-                    },
-                    update = { view -> videoViewRef = view },
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+            ReelVideoPlayer(
+                videoUri = videoUri,
+                isRemote = isRemote,
+                isActive = isActive,
+                shouldPlay = shouldPlay,
+                isMuted = isMuted,
+                playbackSpeed = playbackSpeed,
+                looping = !autoScrollEnabled,
+                retryToken = retryToken,
+                onBufferingChange = { isBuffering = it },
+                onError = { hasPlaybackError = true },
+                onCompleted = { if (autoScrollEnabled) onAutoScrollNext() },
+                onProgress = { progress = it },
+                modifier = Modifier.fillMaxSize()
+            )
         }
 
         // Bottom readability scrim
@@ -684,7 +702,7 @@ private fun InstagramReelPage(
                     .fillMaxWidth()
                     .height(270.dp)
                     .align(Alignment.BottomCenter)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))))
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f))))
             )
         }
 
@@ -696,7 +714,7 @@ private fun InstagramReelPage(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp)
-                Text(strings.reelBuffering, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium)
+                Text(strings.reelBuffering, color = Color.White.copy(alpha = 0.82f), style = MaterialTheme.typography.labelMedium)
             }
         } else if (hasPlaybackError || !canPlay) {
             Column(
@@ -752,7 +770,7 @@ private fun InstagramReelPage(
                     .align(Alignment.BottomEnd)
                     .padding(end = 8.dp, bottom = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 InstaReelIconAction(
                     icon = if (item.isLikedByMe) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
@@ -802,22 +820,37 @@ private fun InstagramReelPage(
                     onClick = onOpenMore,
                     tag = "reel_more_${item.reel.id}"
                 )
-                // Spinning audio disc
+                // Tappable spinning audio disc → opens Song Detail Sheet (listen & save)
                 Box(
                     modifier = Modifier
-                        .padding(top = 4.dp)
-                        .size(34.dp)
-                        .rotate(discRotation.value)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Brush.linearGradient(listOf(Color(0xFF833AB4), Color(0xFFFD1D1D), Color(0xFFFCAF45))))
-                        .border(2.dp, Color.White, RoundedCornerShape(8.dp)),
+                        .size(48.dp)
+                        .clickable(onClick = onOpenSong)
+                        .testTag("reel_audio_disc_${item.reel.id}"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .rotate(discRotation.value)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(linkedSong.startColorHex), Color(linkedSong.endColorHex))
+                                )
+                            )
+                            .border(
+                                2.dp,
+                                if (isSongSaved) Color(0xFFFFD54F) else Color.White,
+                                RoundedCornerShape(9.dp)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.MusicNote, contentDescription = "Open Song", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
 
-            // Bottom-left creator info, Follow button, expandable caption & audio pill
+            // Bottom-left creator info (tappable to view Profile), Follow button, caption & tappable audio pill
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -825,15 +858,25 @@ private fun InstagramReelPage(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    UserAvatar(name = item.authorName, photoUri = item.authorPhotoUri, size = 36.dp)
-                    Text(
-                        text = item.authorUsername,
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable(onClick = onOpenCreator)
+                            .padding(end = 4.dp)
+                            .testTag("reel_creator_profile_${item.authorUsername}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        UserAvatar(name = item.authorName, photoUri = item.authorPhotoUri, size = 38.dp)
+                        Text(
+                            text = item.authorUsername,
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     if (!item.isMine) {
                         Surface(
                             onClick = onToggleFollow,
@@ -874,25 +917,31 @@ private fun InstagramReelPage(
                     }
                 }
 
-                if (item.reel.musicLabel.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color.Black.copy(alpha = 0.36f)
+                // Tappable Song Pill → opens Song Detail Sheet (play MP3, save song, use audio, set profile song)
+                Surface(
+                    onClick = onOpenSong,
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.Black.copy(alpha = 0.45f),
+                    modifier = Modifier.testTag("reel_song_pill_${item.reel.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = item.reel.musicLabel,
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Icon(
+                            Icons.Rounded.MusicNote,
+                            contentDescription = "Song",
+                            tint = if (isSongSaved) Color(0xFFFFD54F) else Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = item.reel.musicLabel.ifBlank { linkedSong.label },
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DynamicFeed
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddAPhoto
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Groups
@@ -52,6 +54,7 @@ import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -95,9 +98,9 @@ import com.example.ui.theme.ChatVibeFontRegistry
 import com.example.ui.theme.LocalChatVibeStyle
 
 enum class HomeTab {
-    CHATS,
-    GROUPS,
+    FEED,
     REELS,
+    CHATS,
     VIBE,
     PROFILE
 }
@@ -118,12 +121,14 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenPrivacy: () -> Unit,
     onOpenSetupInfo: () -> Unit,
+    feedTabContent: @Composable () -> Unit,
     reelsTabContent: @Composable () -> Unit,
     profileTabContent: @Composable () -> Unit
 ) {
     val strings = LocalStrings.current
     var showNewChatDialog by remember { mutableStateOf(false) }
     var showNewGroupDialog by remember { mutableStateOf(false) }
+    var showGroupsOnly by remember { mutableStateOf(false) }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
@@ -132,10 +137,10 @@ fun HomeScreen(
             containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets.navigationBars,
             floatingActionButton = {
-                if (selectedTab == HomeTab.CHATS || selectedTab == HomeTab.GROUPS) {
+                if (selectedTab == HomeTab.CHATS) {
                     FloatingActionButton(
                         onClick = {
-                            if (selectedTab == HomeTab.GROUPS) showNewGroupDialog = true
+                            if (showGroupsOnly) showNewGroupDialog = true
                             else showNewChatDialog = true
                         },
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -143,8 +148,8 @@ fun HomeScreen(
                         modifier = Modifier.testTag("home_fab")
                     ) {
                         Icon(
-                            imageVector = if (selectedTab == HomeTab.GROUPS) Icons.Rounded.GroupAdd else Icons.Rounded.Add,
-                            contentDescription = if (selectedTab == HomeTab.GROUPS) strings.newGroup else strings.newChat
+                            imageVector = if (showGroupsOnly) Icons.Rounded.GroupAdd else Icons.Rounded.Add,
+                            contentDescription = if (showGroupsOnly) strings.newGroup else strings.newChat
                         )
                     }
                 }
@@ -204,23 +209,18 @@ fun HomeScreen(
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                         when (selectedTab) {
                             HomeTab.CHATS -> ChatListTab(
-                                items = conversations.filter { !it.conversation.isGroup },
-                                isGroupTab = false,
+                                items = conversations.filter { if (showGroupsOnly) it.conversation.isGroup else !it.conversation.isGroup },
+                                isGroupTab = showGroupsOnly,
+                                onToggleGroupFilter = { showGroupsOnly = it },
                                 privacySettings = privacySettings,
                                 onOpenChat = onOpenChat,
-                                onNewAction = { showNewChatDialog = true },
+                                onNewAction = {
+                                    if (showGroupsOnly) showNewGroupDialog = true else showNewChatDialog = true
+                                },
                                 onOpenSettings = onOpenSettings,
                                 onOpenSetupInfo = onOpenSetupInfo
                             )
-                            HomeTab.GROUPS -> ChatListTab(
-                                items = conversations.filter { it.conversation.isGroup },
-                                isGroupTab = true,
-                                privacySettings = privacySettings,
-                                onOpenChat = onOpenChat,
-                                onNewAction = { showNewGroupDialog = true },
-                                onOpenSettings = onOpenSettings,
-                                onOpenSetupInfo = onOpenSetupInfo
-                            )
+                            HomeTab.FEED -> feedTabContent()
                             HomeTab.REELS -> reelsTabContent()
                             HomeTab.VIBE -> CustomizeHubTab(
                                 onOpenThemeStore = onOpenThemeStore,
@@ -272,6 +272,7 @@ fun HomeScreen(
 private fun ChatListTab(
     items: List<ConversationListItem>,
     isGroupTab: Boolean,
+    onToggleGroupFilter: (Boolean) -> Unit,
     privacySettings: PrivacySettings,
     onOpenChat: (String) -> Unit,
     onNewAction: () -> Unit,
@@ -340,7 +341,25 @@ private fun ChatListTab(
             modifier = Modifier.fillMaxWidth().testTag("chat_search_input")
         )
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = !isGroupTab,
+                onClick = { onToggleGroupFilter(false) },
+                leadingIcon = { Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                label = { Text(strings.tabChats) },
+                modifier = Modifier.height(48.dp).testTag("filter_direct_chats")
+            )
+            FilterChip(
+                selected = isGroupTab,
+                onClick = { onToggleGroupFilter(true) },
+                leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                label = { Text(strings.tabGroups) },
+                modifier = Modifier.height(48.dp).testTag("filter_group_chats")
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
 
         if (filtered.isEmpty()) {
             Box(
@@ -753,7 +772,7 @@ private fun NewGroupDialog(
 
 private fun tabIcon(tab: HomeTab, selected: Boolean) = when (tab) {
     HomeTab.CHATS -> if (selected) Icons.Rounded.ChatBubble else Icons.Rounded.ChatBubbleOutline
-    HomeTab.GROUPS -> Icons.Rounded.Groups
+    HomeTab.FEED -> if (selected) Icons.Rounded.DynamicFeed else Icons.Outlined.DynamicFeed
     HomeTab.REELS -> if (selected) Icons.Rounded.VideoLibrary else Icons.Outlined.VideoLibrary
     HomeTab.VIBE -> Icons.Rounded.Palette
     HomeTab.PROFILE -> if (selected) Icons.Rounded.Person else Icons.Rounded.PersonOutline
@@ -764,7 +783,7 @@ private fun tabLabel(tab: HomeTab): String {
     val s = LocalStrings.current
     return when (tab) {
         HomeTab.CHATS -> s.tabChats
-        HomeTab.GROUPS -> s.tabGroups
+        HomeTab.FEED -> "Feed"
         HomeTab.REELS -> s.tabReels
         HomeTab.VIBE -> s.tabCustomize
         HomeTab.PROFILE -> s.tabProfile

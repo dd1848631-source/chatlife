@@ -3,9 +3,9 @@ package com.example.data.reels
 import com.example.data.model.ReelEntity
 
 /**
- * Curated catalog of real, fast-loading HTTPS MP4 video streams used to auto-populate
- * ChatVibe's endless Reels discovery feed immediately on launch.
- * User-posted gallery reels stored in Room always appear above these items.
+ * Curated catalog of live-verified HTTPS MP4 video streams (HTTP 200 video/mp4)
+ * used to auto-populate ChatVibe's endless Reels discovery feed immediately on launch.
+ * Previously used Google gtv-videos-bucket URLs returned HTTP 403 and failed playback.
  */
 object AutoReelsCatalog {
 
@@ -14,8 +14,11 @@ object AutoReelsCatalog {
         val videoUrl: String,
         val creatorName: String,
         val creatorUsername: String,
+        val creatorBio: String,
+        val baseFollowers: Int,
         val captionEn: String,
         val captionHi: String,
+        val songId: String,
         val musicLabel: String,
         val fontStyleId: String,
         val baseLikes: Int
@@ -23,134 +26,170 @@ object AutoReelsCatalog {
 
     val templates: List<AutoReelTemplate> = listOf(
         AutoReelTemplate(
-            key = "blazes",
-            videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+            key = "jellyfish",
+            videoUrl = "https://test-videos.co.uk/vids/jellyfish/mp4/h264/360/Jellyfish_360_10s_1MB.mp4",
             creatorName = "Aarav Vibes",
             creatorUsername = "aarav.vibes",
-            captionEn = "Evening energy hitting different tonight 🔥✨",
-            captionHi = "आज शाम का वाइब कुछ अलग ही है 🔥✨",
-            musicLabel = "Neon Nights • Original Audio",
+            creatorBio = "Ocean visuals, neon moods & late-night beats ✨🌊",
+            baseFollowers = 14800,
+            captionEn = "Deep blue energy hitting different tonight 🌊✨",
+            captionHi = "आज रात की नीली लहरों का वाइब कुछ अलग ही है 🌊✨",
+            songId = "song_neon_nights",
+            musicLabel = "Neon Nights • Aarav Beats",
             fontStyleId = "outfit",
             baseLikes = 1280
         ),
         AutoReelTemplate(
-            key = "escapes",
-            videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
-            creatorName = "Ananya Travel",
+            key = "butterfly",
+            videoUrl = "https://flutter.github.io/assets-for-api-docs/assets/videos/butterfly.mp4",
+            creatorName = "Ananya Nature",
             creatorUsername = "ananya.escapes",
-            captionEn = "Weekend getaway mode activated 🌄🚗",
-            captionHi = "वीकेंड ट्रिप मोड ऑन 🌄🚗",
-            musicLabel = "Golden Horizon • Lo-Fi Mix",
+            creatorBio = "Slow mornings, macro nature & acoustic stories 🦋🌿",
+            baseFollowers = 26400,
+            captionEn = "Peaceful morning escape in full bloom 🦋🌼",
+            captionHi = "सुबह की शांति और खिलते फूलों का खूबसूरत नज़ारा 🦋🌼",
+            songId = "song_golden_horizon",
+            musicLabel = "Golden Horizon • Ananya Lo-Fi",
             fontStyleId = "playfair_display",
             baseLikes = 2430
         ),
         AutoReelTemplate(
-            key = "fun",
-            videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",
+            key = "flower",
+            videoUrl = "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
             creatorName = "Kabir Clips",
             creatorUsername = "kabir.clips",
-            captionEn = "Good vibes & louder laughs every single day 😄🎶",
-            captionHi = "हर दिन अच्छी वाइब्स और खूब मस्ती 😄🎶",
-            musicLabel = "Happy Pulse • Beat Drop",
+            creatorBio = "Daily color palettes & happy clips 🌸🎶",
+            baseFollowers = 9200,
+            captionEn = "Fresh colors & good vibes every single day 🌸✨",
+            captionHi = "हर दिन ताज़ा रंग और प्यारी वाइब्स 🌸✨",
+            songId = "song_happy_pulse",
+            musicLabel = "Happy Pulse • Kabir Vibe",
             fontStyleId = "poppins",
             baseLikes = 945
         ),
         AutoReelTemplate(
-            key = "joyrides",
-            videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4",
-            creatorName = "Rohan Drift",
+            key = "oceans",
+            videoUrl = "https://vjs.zencdn.net/v/oceans.mp4",
+            creatorName = "Rohan Horizon",
             creatorUsername = "rohan.drives",
-            captionEn = "Open roads, windows down, zero stress 🛣️💨",
-            captionHi = "खुला रास्ता, फुल म्यूज़िक, ज़ीरो टेंशन 🛣️💨",
-            musicLabel = "Midnight Cruiser • Synth",
+            creatorBio = "Chasing coastlines, waves & synthwave sunsets 🌅🎧",
+            baseFollowers = 31900,
+            captionEn = "Open ocean, endless sky, zero stress 🌊💙",
+            captionHi = "खुला समंदर, शांत आसमान, ज़ीरो टेंशन 🌊💙",
+            songId = "song_midnight_cruiser",
+            musicLabel = "Midnight Cruiser • Rohan Synth",
             fontStyleId = "space_grotesk",
             baseLikes = 3190
         ),
         AutoReelTemplate(
-            key = "meltdowns",
-            videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerMeltdowns.mp4",
+            key = "bee",
+            videoUrl = "https://flutter.github.io/assets-for-api-docs/assets/videos/bee.mp4",
             creatorName = "Meera Moods",
             creatorUsername = "meera.moods",
-            captionEn = "When the beat drops at the exact right moment 🎧✨",
-            captionHi = "जब बीट बिल्कुल सही टाइम पर ड्रॉप हो 🎧✨",
-            musicLabel = "Chill Trap • Trending",
+            creatorBio = "Tiny details, lo-fi drops & cozy reels 🎧🍯",
+            baseFollowers = 18500,
+            captionEn = "When the beat drops with pure nature focus 🐝🎧",
+            captionHi = "जब बीट बिल्कुल सही टाइम पर नेचर के साथ मिले 🐝🎧",
+            songId = "song_chill_trap",
+            musicLabel = "Velvet Drop • Meera Moods",
             fontStyleId = "pacifico",
             baseLikes = 1670
         ),
         AutoReelTemplate(
-            key = "subaru",
-            videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/SubaruOutbackOnStreetAndDirt.mp4",
-            creatorName = "Vikram Explore",
+            key = "bunny_short",
+            videoUrl = "https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_1MB.mp4",
+            creatorName = "Vikram Studio",
             creatorUsername = "vikram.explore",
-            captionEn = "Street to dirt trail — adventure never stops 🏔️",
-            captionHi = "शहर से पहाड़ों तक — सफर रुकता नहीं 🏔️",
-            musicLabel = "Mountain Echo • Acoustic",
+            creatorBio = "Animation reels, forest vibes & soundtracks 🌲🎬",
+            baseFollowers = 22100,
+            captionEn = "Forest morning vibes — hit replay if you smiled 🌲😄",
+            captionHi = "जंगल की प्यारी सुबह — पसंद आए तो दोबारा देखें 🌲😄",
+            songId = "song_mountain_echo",
+            musicLabel = "Mountain Echo • Vikram Acoustic",
             fontStyleId = "plus_jakarta_sans",
             baseLikes = 2110
         ),
         AutoReelTemplate(
-            key = "bullrun",
-            videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/WeAreGoingOnBullrun.mp4",
-            creatorName = "Dev Motors",
+            key = "sintel_short",
+            videoUrl = "https://test-videos.co.uk/vids/sintel/mp4/h264/360/Sintel_360_10s_1MB.mp4",
+            creatorName = "Dev Cinema",
             creatorUsername = "dev.motors",
-            captionEn = "Highway squad rolling out strong this morning ⚡",
-            captionHi = "सुबह की हाईवे राइड टीम के साथ ⚡",
-            musicLabel = "Turbo Bass • Remix",
+            creatorBio = "Short film edits & bass-heavy cinematic drops ⚡🎥",
+            baseFollowers = 41200,
+            captionEn = "Every frame tells a fearless story ⚡🎬",
+            captionHi = "हर फ्रेम एक दमदार कहानी कहता है ⚡🎬",
+            songId = "song_turbo_bass",
+            musicLabel = "Turbo Bass • Dev Remix",
             fontStyleId = "roboto_mono",
             baseLikes = 4020
         ),
         AutoReelTemplate(
-            key = "gti",
-            videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/VolkswagenGTIReview.mp4",
-            creatorName = "Riya Reviews",
+            key = "friday",
+            videoUrl = "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/friday.mp4",
+            creatorName = "Riya City",
             creatorUsername = "riya.auto",
-            captionEn = "Clean lines and smooth handling — pure craft 🎯",
-            captionHi = "क्लीन डिज़ाइन और स्मूद राइड — कमाल है 🎯",
-            musicLabel = "City Lights • Instrumental",
+            creatorBio = "Weekend energy, city aesthetics & playlists 🌆🎯",
+            baseFollowers = 15700,
+            captionEn = "That Friday feeling finally kicked in 🎯🎉",
+            captionHi = "आखिरकार फ्राइडे वाला मस्त मूड आ ही गया 🎯🎉",
+            songId = "song_city_lights",
+            musicLabel = "City Lights • Riya Studio",
             fontStyleId = "inter",
             baseLikes = 1540
         ),
         AutoReelTemplate(
-            key = "grand",
-            videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/WhatCarCanYouGetForAGrand.mp4",
+            key = "sample5",
+            videoUrl = "https://samplelib.com/lib/preview/mp4/sample-5s.mp4",
             creatorName = "Arjun Tales",
             creatorUsername = "arjun.tales",
-            captionEn = "Every story starts with one crazy idea 🚀",
-            captionHi = "हर कहानी एक नए आइडिया से शुरू होती है 🚀",
-            musicLabel = "Rising Vibe • Indie",
+            creatorBio = "Quick visual loops & indie audio gems 🚀🎵",
+            baseFollowers = 8800,
+            captionEn = "Fast loop, big mood, pure indie energy 🚀✨",
+            captionHi = "छोटी क्लिप, बड़ा वाइब, मस्त म्यूज़िक 🚀✨",
+            songId = "song_rising_vibe",
+            musicLabel = "Rising Vibe • Arjun Indie",
             fontStyleId = "comfortaa",
             baseLikes = 880
         ),
         AutoReelTemplate(
-            key = "bunny",
-            videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",
+            key = "sample10",
+            videoUrl = "https://samplelib.com/lib/preview/mp4/sample-10s.mp4",
             creatorName = "Studio Loop",
             creatorUsername = "studio.loop",
-            captionEn = "Classic animation vibes for a relaxing break 🌿🎬",
-            captionHi = "ब्रेक टाइम के लिए प्यारा एनीमेशन वाइब 🌿🎬",
-            musicLabel = "Forest Breeze • Ambient",
+            creatorBio = "Ambient visuals & relaxing music sessions 🌿🎬",
+            baseFollowers = 54100,
+            captionEn = "Take a ten-second breath and enjoy the vibe 🌿🎵",
+            captionHi = "दस सेकंड रुकें और इस प्यारे वाइब का मज़ा लें 🌿🎵",
+            songId = "song_forest_breeze",
+            musicLabel = "Forest Breeze • Studio Loop",
             fontStyleId = "comfortaa",
             baseLikes = 5410
         ),
         AutoReelTemplate(
-            key = "sintel",
-            videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4",
+            key = "bunny_trailer",
+            videoUrl = "https://media.w3.org/2010/05/bunny/trailer.mp4",
             creatorName = "Cinema Spark",
             creatorUsername = "cinema.spark",
-            captionEn = "Cinematic storytelling in every single frame ✨🎥",
-            captionHi = "हर फ्रेम में सिनेमाई जादू ✨🎥",
-            musicLabel = "Epic Dawn • Score",
+            creatorBio = "Classic open-movie trailers & epic scores ✨🎥",
+            baseFollowers = 38700,
+            captionEn = "Throwback animation magic in every single frame ✨🎥",
+            captionHi = "हर फ्रेम में कमाल का एनीमेशन मैजिक ✨🎥",
+            songId = "song_epic_dawn",
+            musicLabel = "Epic Dawn • Cinema Spark",
             fontStyleId = "playfair_display",
             baseLikes = 3870
         ),
         AutoReelTemplate(
-            key = "elephants",
-            videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4",
+            key = "sintel_trailer",
+            videoUrl = "https://media.w3.org/2010/05/sintel/trailer.mp4",
             creatorName = "Art Motion",
             creatorUsername = "art.motion",
-            captionEn = "Surreal visuals & late-night creative energy 🌌",
-            captionHi = "देर रात की क्रिएटिव वाइब और विज़ुअल्स 🌌",
-            musicLabel = "Dream Synth • Loop",
+            creatorBio = "Dreamy edits, color grading & synth loops 🌌✨",
+            baseFollowers = 19600,
+            captionEn = "Late-night cinematic worlds & dreamy soundscapes 🌌🎧",
+            captionHi = "देर रात की सिनेमाई दुनिया और ड्रीमी म्यूज़िक 🌌🎧",
+            songId = "song_dream_synth",
+            musicLabel = "Dream Synth • Art Motion",
             fontStyleId = "space_grotesk",
             baseLikes = 1960
         )
@@ -158,6 +197,12 @@ object AutoReelsCatalog {
 
     fun isRemoteVideo(pathOrUrl: String): Boolean =
         pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")
+
+    fun findCreatorByUsername(username: String): AutoReelTemplate? =
+        templates.firstOrNull { it.creatorUsername == username }
+
+    fun findTemplateByReelIdOrUrl(reelId: String, videoPath: String): AutoReelTemplate? =
+        templates.firstOrNull { reelId.startsWith("auto_${it.key}_") || videoPath == it.videoUrl }
 
     fun buildBatch(batchCount: Int, isHindi: Boolean): List<Pair<ReelEntity, AutoReelTemplate>> {
         val safeBatches = batchCount.coerceAtLeast(1)

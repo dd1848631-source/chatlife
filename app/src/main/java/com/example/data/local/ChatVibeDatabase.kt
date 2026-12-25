@@ -11,9 +11,12 @@ import com.example.data.model.ConversationEntity
 import com.example.data.model.ConversationMemberEntity
 import com.example.data.model.MessageEntity
 import com.example.data.model.MessageReactionEntity
+import com.example.data.model.PostEntity
+import com.example.data.model.PostLikeEntity
 import com.example.data.model.ReelCommentEntity
 import com.example.data.model.ReelEntity
 import com.example.data.model.ReelLikeEntity
+import com.example.data.model.StoryEntity
 import com.example.data.model.UserEntity
 import com.example.data.model.UserReportEntity
 
@@ -28,9 +31,12 @@ import com.example.data.model.UserReportEntity
         UserReportEntity::class,
         ReelEntity::class,
         ReelLikeEntity::class,
-        ReelCommentEntity::class
+        ReelCommentEntity::class,
+        PostEntity::class,
+        PostLikeEntity::class,
+        StoryEntity::class
     ],
-    version = 2,
+    version = 4,
     exportSchema = false
 )
 abstract class ChatVibeDatabase : RoomDatabase() {
@@ -90,13 +96,68 @@ abstract class ChatVibeDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `posts` (
+                        `id` TEXT NOT NULL,
+                        `authorUserId` TEXT NOT NULL,
+                        `imagePath` TEXT NOT NULL,
+                        `caption` TEXT NOT NULL,
+                        `songId` TEXT,
+                        `createdAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_posts_createdAtMs` ON `posts` (`createdAtMs`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `post_likes` (
+                        `postId` TEXT NOT NULL,
+                        `userId` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`postId`, `userId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_post_likes_postId` ON `post_likes` (`postId`)"
+                )
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `stories` (
+                        `id` TEXT NOT NULL,
+                        `authorUserId` TEXT NOT NULL,
+                        `imagePath` TEXT NOT NULL,
+                        `caption` TEXT NOT NULL,
+                        `songId` TEXT,
+                        `createdAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_stories_createdAtMs` ON `stories` (`createdAtMs`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): ChatVibeDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     ChatVibeDatabase::class.java,
                     "chatvibe_local.db"
-                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { INSTANCE = it }
             }
         }
     }

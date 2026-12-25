@@ -44,6 +44,7 @@ import com.example.ui.i18n.LocalStrings
 import com.example.ui.i18n.stringsFor
 import com.example.ui.screens.AppLockOverlay
 import com.example.ui.screens.CallScreen
+import com.example.ui.screens.FeedScreen
 import com.example.ui.screens.FontStoreScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.HomeTab
@@ -58,6 +59,12 @@ import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.ThemeStoreScreen
 import com.example.ui.screens.WelcomeScreen
 import com.example.ui.theme.ChatVibeTheme
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.ui.components.NewUpdateAvailableDialog
+import com.example.update.AppUpdateManager
+import com.example.update.AppUpdateUiState
 import com.example.viewmodel.ChatVibeViewModel
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -109,8 +116,18 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
     val followedCreators by viewModel.followedCreators.collectAsStateWithLifecycle()
     val reelPlaybackSpeed by viewModel.reelPlaybackSpeed.collectAsStateWithLifecycle()
     val reelAutoScroll by viewModel.reelAutoScroll.collectAsStateWithLifecycle()
+    val posts by viewModel.posts.collectAsStateWithLifecycle()
+    val stories by viewModel.stories.collectAsStateWithLifecycle()
+    val savedPostIds by viewModel.savedPostIds.collectAsStateWithLifecycle()
+    val seenStoryIds by viewModel.seenStoryIds.collectAsStateWithLifecycle()
+    val savedSongIds by viewModel.savedSongIds.collectAsStateWithLifecycle()
+    val profileSongId by viewModel.profileSongId.collectAsStateWithLifecycle()
+    val profileWebsite by viewModel.profileWebsite.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val isUnlocked by viewModel.isUnlocked.collectAsStateWithLifecycle()
+    val githubUpdateRepo by viewModel.githubUpdateRepo.collectAsStateWithLifecycle()
+    val autoCheckUpdates by viewModel.autoCheckUpdates.collectAsStateWithLifecycle()
+    val lastSkippedUpdateTag by viewModel.lastSkippedUpdateTag.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val callManager = remember(context.applicationContext) {
@@ -118,14 +135,43 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
     }
     val callState by callManager.state.collectAsStateWithLifecycle()
 
+    val updateManager = remember(context.applicationContext) {
+        AppUpdateManager(context.applicationContext)
+    }
+    val updateState by updateManager.uiState.collectAsStateWithLifecycle()
+    val showUpdateDialog by updateManager.showDialog.collectAsStateWithLifecycle()
+
     DisposableEffect(callManager) {
         onDispose { callManager.endCall() }
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, updateManager) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                updateManager.resumeInstallIfPermissionGranted()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val strings = remember(language) { stringsFor(language) }
     val snackbarHostState = remember { SnackbarHostState() }
-    var selectedHomeTab by remember { mutableStateOf(HomeTab.CHATS) }
+    var selectedHomeTab by remember { mutableStateOf(HomeTab.FEED) }
     var showSetupInfoDialog by remember { mutableStateOf(false) }
+    var hasAutoCheckedUpdate by remember { mutableStateOf(false) }
+
+    LaunchedEffect(githubUpdateRepo, autoCheckUpdates) {
+        if (!hasAutoCheckedUpdate && autoCheckUpdates && githubUpdateRepo.isNotBlank()) {
+            hasAutoCheckedUpdate = true
+            updateManager.checkForUpdate(
+                repoInput = githubUpdateRepo,
+                lastKnownTag = lastSkippedUpdateTag,
+                showDialogIfUpToDateOrError = false
+            )
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.toastMessage.collect { msg ->
@@ -188,7 +234,7 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                                     emailOrUsername = identifier,
                                     password = password,
                                     onSuccess = {
-                                        selectedHomeTab = HomeTab.CHATS
+                                        selectedHomeTab = HomeTab.FEED
                                         navController.navigate(ChatVibeRoutes.HOME) {
                                             popUpTo(0) { inclusive = true }
                                         }
@@ -221,7 +267,7 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                                     password = password,
                                     photoUri = photoUri,
                                     onSuccess = {
-                                        selectedHomeTab = HomeTab.CHATS
+                                        selectedHomeTab = HomeTab.FEED
                                         navController.navigate(ChatVibeRoutes.HOME) {
                                             popUpTo(0) { inclusive = true }
                                         }
@@ -258,11 +304,50 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                             onOpenSettings = { navController.navigate(ChatVibeRoutes.SETTINGS) },
                             onOpenPrivacy = { navController.navigate(ChatVibeRoutes.PRIVACY) },
                             onOpenSetupInfo = { showSetupInfoDialog = true },
+                            feedTabContent = {
+                                FeedScreen(
+                                    currentUser = currentUser,
+                                    posts = posts,
+                                    stories = stories,
+                                    allReels = reels,
+                                    savedPostIds = savedPostIds,
+                                    savedSongIds = savedSongIds,
+                                    seenStoryIds = seenStoryIds,
+                                    followedCreators = followedCreators,
+                                    profileSongId = profileSongId,
+                                    isBusy = isBusy,
+                                    defaultFontId = customization.selectedFontId,
+                                    onCreatePost = { imageUri, caption, songId ->
+                                        viewModel.createPost(imageUri, caption, songId)
+                                    },
+                                    onCreateStory = { imageUri, caption, songId ->
+                                        viewModel.createStory(imageUri, caption, songId)
+                                    },
+                                    onCreateReel = { videoUri, caption, musicLabel, fontStyleId ->
+                                        viewModel.createReel(videoUri, caption, musicLabel, fontStyleId, strings.reelPosted)
+                                    },
+                                    onTogglePostLike = viewModel::togglePostLike,
+                                    onToggleSavePost = viewModel::toggleSavePost,
+                                    onDeletePost = viewModel::deletePost,
+                                    onDeleteStory = viewModel::deleteStory,
+                                    onMarkStorySeen = viewModel::markStorySeen,
+                                    onToggleFollowCreator = { username ->
+                                        viewModel.toggleFollowCreator(username, "${strings.reelFollowing} @$username", "Unfollowed @$username")
+                                    },
+                                    onToggleSaveSong = viewModel::toggleSaveSong,
+                                    onSetProfileSong = { songId, songTitle ->
+                                        viewModel.setProfileSong(songId, songTitle)
+                                    },
+                                    onShowMessage = viewModel::emitToast
+                                )
+                            },
                             reelsTabContent = {
                                 ReelsScreen(
                                     reels = reels,
                                     conversations = conversations,
                                     savedReelIds = savedReelIds,
+                                    savedSongIds = savedSongIds,
+                                    profileSongId = profileSongId,
                                     followedCreators = followedCreators,
                                     playbackSpeed = reelPlaybackSpeed,
                                     autoScrollEnabled = reelAutoScroll,
@@ -278,6 +363,10 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                                     onToggleLike = viewModel::toggleReelLike,
                                     onToggleSaveReel = { reelId ->
                                         viewModel.toggleSaveReel(reelId, strings.reelSaved, strings.reelUnsaved)
+                                    },
+                                    onToggleSaveSong = viewModel::toggleSaveSong,
+                                    onSetProfileSong = { songId, songTitle ->
+                                        viewModel.setProfileSong(songId, songTitle)
                                     },
                                     onToggleFollowCreator = { username ->
                                         viewModel.toggleFollowCreator(username, "${strings.reelFollowing} @$username", "Unfollowed @$username")
@@ -298,9 +387,29 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                                 ProfileScreenContent(
                                     user = currentUser,
                                     accounts = allAccounts,
+                                    posts = posts,
+                                    allReels = reels,
+                                    savedReelIds = savedReelIds,
+                                    savedSongIds = savedSongIds,
+                                    followedCreators = followedCreators,
+                                    profileSongId = profileSongId,
+                                    profileWebsite = profileWebsite,
+                                    isBusy = isBusy,
+                                    defaultFontId = customization.selectedFontId,
                                     onUpdateProfile = { name, bio, uri ->
                                         viewModel.updateProfile(name, bio, uri)
                                     },
+                                    onUpdateWebsite = viewModel::setProfileWebsite,
+                                    onCreatePost = { imageUri, caption, songId ->
+                                        viewModel.createPost(imageUri, caption, songId)
+                                    },
+                                    onTogglePostLike = viewModel::togglePostLike,
+                                    onDeletePost = viewModel::deletePost,
+                                    onCreateReel = { videoUri, caption, musicLabel, fontStyleId ->
+                                        viewModel.createReel(videoUri, caption, musicLabel, fontStyleId, strings.reelPosted)
+                                    },
+                                    onToggleSaveSong = viewModel::toggleSaveSong,
+                                    onSetProfileSong = viewModel::setProfileSong,
                                     onSwitchAccount = { uid ->
                                         viewModel.switchAccount(uid)
                                         selectedHomeTab = HomeTab.CHATS
@@ -491,7 +600,24 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                             onOpenThemeStore = { navController.navigate(ChatVibeRoutes.THEME_STORE) },
                             onOpenFontStore = { navController.navigate(ChatVibeRoutes.FONT_STORE) },
                             onOpenPrivacy = { navController.navigate(ChatVibeRoutes.PRIVACY) },
-                            onOpenSetupInfo = { showSetupInfoDialog = true }
+                            onOpenSetupInfo = { showSetupInfoDialog = true },
+                            githubUpdateRepo = githubUpdateRepo,
+                            autoCheckUpdates = autoCheckUpdates,
+                            updateState = updateState,
+                            onSaveGithubUpdateRepo = { repo ->
+                                viewModel.setGithubUpdateRepo(repo)
+                                viewModel.showToast(
+                                    if (repo.isBlank()) "Update repository cleared" else "Saved repo: $repo"
+                                )
+                            },
+                            onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdates,
+                            onCheckForUpdateNow = { repo ->
+                                updateManager.checkForUpdate(
+                                    repoInput = repo,
+                                    lastKnownTag = null,
+                                    showDialogIfUpToDateOrError = true
+                                )
+                            }
                         )
                     }
 
@@ -531,6 +657,35 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                         TextButton(onClick = { showSetupInfoDialog = false }) {
                             Text(strings.ok)
                         }
+                    }
+                )
+            }
+
+            if (showUpdateDialog) {
+                NewUpdateAvailableDialog(
+                    state = updateState,
+                    onUpdateNow = { release ->
+                        updateManager.startDownloadAndInstall(release)
+                    },
+                    onRetry = { release, cachedPath ->
+                        if (release != null) {
+                            updateManager.retryInstallCachedOrDownload(release, cachedPath)
+                        } else {
+                            updateManager.checkForUpdate(
+                                repoInput = githubUpdateRepo,
+                                lastKnownTag = null,
+                                showDialogIfUpToDateOrError = true
+                            )
+                        }
+                    },
+                    onCancelDownload = updateManager::cancelDownload,
+                    onOpenPermissionSettings = updateManager::openInstallPermissionSettings,
+                    onDismiss = {
+                        val current = updateState
+                        if (current is AppUpdateUiState.UpdateAvailable) {
+                            viewModel.setLastSkippedUpdateTag(current.release.tagName)
+                        }
+                        updateManager.dismissDialog()
                     }
                 )
             }

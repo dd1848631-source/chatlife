@@ -10,9 +10,12 @@ import com.example.data.model.ConversationEntity
 import com.example.data.model.ConversationMemberEntity
 import com.example.data.model.MessageEntity
 import com.example.data.model.MessageReactionEntity
+import com.example.data.model.PostEntity
+import com.example.data.model.PostLikeEntity
 import com.example.data.model.ReelCommentEntity
 import com.example.data.model.ReelEntity
 import com.example.data.model.ReelLikeEntity
+import com.example.data.model.StoryEntity
 import com.example.data.model.UserEntity
 import com.example.data.model.UserReportEntity
 import kotlinx.coroutines.flow.Flow
@@ -213,4 +216,45 @@ interface ChatVibeDao {
 
     @Query("DELETE FROM reel_comments WHERE reelId = :reelId")
     suspend fun deleteCommentsForReel(reelId: String)
+
+    // Posts (Instagram-style photo posts)
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPost(post: PostEntity)
+
+    @Query("SELECT * FROM posts ORDER BY createdAtMs DESC")
+    fun observeAllPosts(): Flow<List<PostEntity>>
+
+    @Query("SELECT * FROM posts WHERE id = :postId LIMIT 1")
+    suspend fun getPostById(postId: String): PostEntity?
+
+    @Query("DELETE FROM posts WHERE id = :postId AND authorUserId = :authorUserId")
+    suspend fun deleteOwnPost(postId: String, authorUserId: String): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPostLike(like: PostLikeEntity)
+
+    @Query("DELETE FROM post_likes WHERE postId = :postId AND userId = :userId")
+    suspend fun deletePostLike(postId: String, userId: String)
+
+    @Query("SELECT * FROM post_likes WHERE postId = :postId AND userId = :userId LIMIT 1")
+    suspend fun getPostLike(postId: String, userId: String): PostLikeEntity?
+
+    @Query("SELECT * FROM post_likes")
+    fun observeAllPostLikes(): Flow<List<PostLikeEntity>>
+
+    @Query("DELETE FROM post_likes WHERE postId = :postId")
+    suspend fun deleteLikesForPost(postId: String)
+
+    // Stories (Instagram-style 24h stories)
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertStory(story: StoryEntity)
+
+    @Query("SELECT * FROM stories WHERE createdAtMs >= :sinceMs ORDER BY createdAtMs DESC")
+    fun observeStoriesSince(sinceMs: Long): Flow<List<StoryEntity>>
+
+    @Query("SELECT * FROM stories WHERE id = :storyId LIMIT 1")
+    suspend fun getStoryById(storyId: String): StoryEntity?
+
+    @Query("DELETE FROM stories WHERE id = :storyId AND authorUserId = :authorUserId")
+    suspend fun deleteOwnStory(storyId: String, authorUserId: String): Int
 }

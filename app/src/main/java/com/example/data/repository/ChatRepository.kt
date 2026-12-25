@@ -13,12 +13,18 @@ import com.example.data.model.MessageEntity
 import com.example.data.model.MessageReactionEntity
 import com.example.data.model.MessageType
 import com.example.data.model.MessageUiItem
+import com.example.data.model.PostEntity
+import com.example.data.model.PostLikeEntity
+import com.example.data.model.PostUiItem
 import com.example.data.model.PublicUserProfile
 import com.example.data.model.ReelCommentEntity
 import com.example.data.model.ReelCommentUiItem
 import com.example.data.model.ReelEntity
 import com.example.data.model.ReelLikeEntity
+import com.example.data.feed.FeedCatalog
 import com.example.data.model.ReelUiItem
+import com.example.data.model.StoryEntity
+import com.example.data.model.StoryUiItem
 import com.example.data.model.UserEntity
 import com.example.data.model.UserReportEntity
 import com.example.data.model.toPublicProfile
@@ -755,6 +761,181 @@ class ChatRepository(
                 Result.failure(e)
             }
         }
+
+    // Photo Posts (user Room posts first, followed by curated Instagram-style creator posts)
+    fun observePosts(currentUserId: String, isHindi: Boolean = false): Flow<List<PostUiItem>> =
+        combine(
+            dao.observeAllPosts(),
+            dao.observeAllPostLikes(),
+            dao.observeAllUsers()
+        ) { posts, likes, users ->
+            val usersById = users.associateBy { it.id }
+            val likesByPost = likes.groupBy { it.postId }
+            val userPosts = posts.map { post ->
+                val author = usersById[post.authorUserId]
+                val postLikes = likesByPost[post.id].orEmpty()
+                PostUiItem(
+                    post = post,
+                    authorName = author?.displayName ?: "Creator",
+                    authorUsername = author?.username ?: "chatvibe",
+                    authorPhotoUri = author?.photoUri,
+                    likeCount = postLikes.size,
+                    isLikedByMe = postLikes.any { it.userId == currentUserId },
+                    isMine = post.authorUserId == currentUserId,
+                    isAuto = false
+                )
+            }
+            val autoPosts = FeedCatalog.buildPostEntities(isHindi).map { (entity, tpl) ->
+                val postLikes = likesByPost[entity.id].orEmpty()
+                PostUiItem(
+                    post = entity,
+                    authorName = tpl.creatorName,
+                    authorUsername = tpl.creatorUsername,
+                    authorPhotoUri = null,
+                    likeCount = tpl.baseLikes + postLikes.size,
+                    isLikedByMe = postLikes.any { it.userId == currentUserId },
+                    isMine = false,
+                    location = tpl.location,
+                    isAuto = true
+                )
+            }
+            userPosts + autoPosts
+        }
+
+    // Stories (user 24h Room stories first, followed by curated creator stories)
+    fun observeStories(currentUserId: String, isHindi: Boolean = false): Flow<List<StoryUiItem>> {
+        val twentyFourHoursAgo = System.currentTimeMillis() - (24L * 60L * 60L * 1000L)
+        return combine(
+            dao.observeStoriesSince(twentyFourHoursAgo),
+            dao.observeAllUsers()
+        ) { localStories, users ->
+            val usersById = users.associateBy { it.id }
+            val userStories = localStories.map { story ->
+                val author = usersById[story.authorUserId]
+                StoryUiItem(
+                    story = story,
+                    authorName = author?.displayName ?: "You",
+                    authorUsername = author?.username ?: "chatvibe",
+                    authorPhotoUri = author?.photoUri,
+                    isMine = story.authorUserId == currentUserId,
+                    isAuto = false
+                )
+            }
+            val autoStories = FeedCatalog.buildStoryEntities(isHindi).map { (entity, tpl) ->
+                StoryUiItem(
+                    story = entity,
+                    authorName = tpl.creatorName,
+                    authorUsername = tpl.creatorUsername,
+                    authorPhotoUri = null,
+                    isMine = false,
+                    isAuto = true
+                )
+            }
+            userStories + autoStories
+        }
+    }
+
+    suspend fun createStory(
+        authorUserId: String,
+        imageSourceUri: Uri,
+        caption: String,
+        songId: String?
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val storyId = "story_${UUID.randomUUID()}"
+            val savedPath = copyMediaToInternal(imageSourceUri, storyId, "stories_media", defaultExt = "jpg")
+                ?: return@withContext Result.failure(IllegalStateException("Unable to read selected photo."))
+            val entity = StoryEntity(
+                id = storyId,
+                authorUserId = authorUserId,
+                imagePath = savedPath,
+                caption = caption.trim().take(180),
+                songId = songId?.takeIf { it.isNotBlank() },
+                createdAtMs = System.currentTimeMillis()
+            )
+            dao.insertStory(entity)
+            Result.success(storyId)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteOwnStory(storyId: String, authorUserId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                val existing = dao.getStoryById(storyId)
+                    ?: return@withContext Result.failure(IllegalArgumentException("Story not found."))
+                if (existing.authorUserId != authorUserId) {
+                    return@withContext Result.failure(SecurityException("You can only delete your own stories."))
+                }
+                val deleted = dao.deleteOwnStory(storyId, authorUserId)
+                if (deleted > 0) {
+                    runCatching { File(existing.imagePath).takeIf { it.exists() }?.delete() }
+                }
+                Result.success(Unit)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun createPost(
+        authorUserId: String,
+        imageSourceUri: Uri,
+        caption: String,
+        songId: String?
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val postId = "post_${UUID.randomUUID()}"
+            val savedPath = copyMediaToInternal(imageSourceUri, postId, "posts_media", defaultExt = "jpg")
+                ?: return@withContext Result.failure(IllegalStateException("Unable to read selected photo."))
+            val entity = PostEntity(
+                id = postId,
+                authorUserId = authorUserId,
+                imagePath = savedPath,
+                caption = caption.trim().take(400),
+                songId = songId?.takeIf { it.isNotBlank() },
+                createdAtMs = System.currentTimeMillis()
+            )
+            dao.insertPost(entity)
+            Result.success(postId)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteOwnPost(postId: String, authorUserId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                val existing = dao.getPostById(postId)
+                    ?: return@withContext Result.failure(IllegalArgumentException("Post not found."))
+                if (existing.authorUserId != authorUserId) {
+                    return@withContext Result.failure(SecurityException("You can only delete your own posts."))
+                }
+                val deleted = dao.deleteOwnPost(postId, authorUserId)
+                if (deleted > 0) {
+                    dao.deleteLikesForPost(postId)
+                    runCatching { File(existing.imagePath).takeIf { it.exists() }?.delete() }
+                }
+                Result.success(Unit)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun togglePostLike(postId: String, userId: String) {
+        val existing = dao.getPostLike(postId, userId)
+        if (existing != null) {
+            dao.deletePostLike(postId, userId)
+        } else {
+            dao.insertPostLike(
+                PostLikeEntity(
+                    postId = postId,
+                    userId = userId,
+                    createdAtMs = System.currentTimeMillis()
+                )
+            )
+        }
+    }
 
     private fun copyMediaToInternal(
         uri: Uri,

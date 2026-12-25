@@ -15,10 +15,12 @@ import com.example.data.model.MessageEntity
 import com.example.data.model.MessageType
 import com.example.data.model.MessageUiItem
 import com.example.data.model.NotificationSettings
+import com.example.data.model.PostUiItem
 import com.example.data.model.PrivacySettings
 import com.example.data.model.PublicUserProfile
 import com.example.data.model.ReelCommentUiItem
 import com.example.data.model.ReelUiItem
+import com.example.data.model.StoryUiItem
 import com.example.data.model.UserReportEntity
 import com.example.data.reels.AutoReelsCatalog
 import com.example.data.repository.ChatRepository
@@ -140,6 +142,123 @@ class ChatVibeViewModel(application: Application) : AndroidViewModel(application
 
     fun setReelAutoScroll(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setReelAutoScroll(enabled) }
+    }
+
+    val posts: StateFlow<List<PostUiItem>> = combine(currentUserId, appLanguage) { uid, lang ->
+        uid to (lang == AppLanguage.HI)
+    }.flatMapLatest { (uid, isHindi) ->
+        if (uid.isNullOrBlank()) flowOf(emptyList()) else chatRepo.observePosts(uid, isHindi)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val stories: StateFlow<List<StoryUiItem>> = combine(currentUserId, appLanguage) { uid, lang ->
+        uid to (lang == AppLanguage.HI)
+    }.flatMapLatest { (uid, isHindi) ->
+        if (uid.isNullOrBlank()) flowOf(emptyList()) else chatRepo.observeStories(uid, isHindi)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val savedPostIds: StateFlow<Set<String>> = prefsRepo.savedPostIds
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
+    val seenStoryIds: StateFlow<Set<String>> = prefsRepo.seenStoryIds
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
+    val savedSongIds: StateFlow<Set<String>> = prefsRepo.savedSongIds
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
+    val profileSongId: StateFlow<String?> = prefsRepo.profileSongId
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val profileWebsite: StateFlow<String> = prefsRepo.profileWebsite
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "")
+
+    fun toggleSavePost(postId: String) {
+        viewModelScope.launch {
+            val saved = prefsRepo.toggleSavedPost(postId)
+            _toastMessage.tryEmit(if (saved) "Post saved" else "Removed from saved posts")
+        }
+    }
+
+    fun markStorySeen(storyId: String) {
+        viewModelScope.launch { prefsRepo.markStorySeen(storyId) }
+    }
+
+    fun createStory(imageUri: Uri, caption: String, songId: String?, onDone: () -> Unit = {}) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = chatRepo.createStory(uid, imageUri, caption, songId)
+            _isBusy.value = false
+            res.onSuccess {
+                _toastMessage.tryEmit("Story shared for 24h!")
+                onDone()
+            }.onFailure { err ->
+                _toastMessage.tryEmit(err.message ?: "Failed to post story")
+            }
+        }
+    }
+
+    fun deleteStory(storyId: String) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            chatRepo.deleteOwnStory(storyId, uid)
+                .onSuccess { _toastMessage.tryEmit("Story deleted") }
+                .onFailure { _toastMessage.tryEmit(it.message ?: "Failed to delete story") }
+        }
+    }
+
+    fun toggleSaveSong(songId: String, songTitle: String) {
+        viewModelScope.launch {
+            val saved = prefsRepo.toggleSavedSong(songId)
+            _toastMessage.tryEmit(if (saved) "Saved \"$songTitle\" to Songs" else "Removed \"$songTitle\"")
+        }
+    }
+
+    fun setProfileSong(songId: String?, songTitle: String? = null) {
+        viewModelScope.launch {
+            prefsRepo.setProfileSongId(songId)
+            _toastMessage.tryEmit(
+                if (songId.isNullOrBlank()) "Profile song removed"
+                else "Profile song set: ${songTitle.orEmpty()}"
+            )
+        }
+    }
+
+    fun setProfileWebsite(website: String) {
+        viewModelScope.launch { prefsRepo.setProfileWebsite(website) }
+    }
+
+    fun createPost(
+        imageUri: Uri,
+        caption: String,
+        songId: String?,
+        onDone: () -> Unit = {}
+    ) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = chatRepo.createPost(uid, imageUri, caption, songId)
+            _isBusy.value = false
+            res.onSuccess {
+                _toastMessage.tryEmit("Post shared to your profile!")
+                onDone()
+            }.onFailure { err ->
+                _toastMessage.tryEmit(err.message ?: "Failed to create post")
+            }
+        }
+    }
+
+    fun deletePost(postId: String) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            chatRepo.deleteOwnPost(postId, uid)
+                .onSuccess { _toastMessage.tryEmit("Post deleted") }
+                .onFailure { _toastMessage.tryEmit(it.message ?: "Failed to delete post") }
+        }
+    }
+
+    fun togglePostLike(postId: String) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch { chatRepo.togglePostLike(postId, uid) }
     }
 
     fun unlockWithPin(pin: String): Boolean {
@@ -545,5 +664,36 @@ class ChatVibeViewModel(application: Application) : AndroidViewModel(application
             res.onSuccess { _toastMessage.tryEmit(successToast) }
                 .onFailure { _toastMessage.tryEmit(it.message ?: "Failed to share reel") }
         }
+    }
+
+    val githubUpdateRepo: StateFlow<String> = prefsRepo.githubUpdateRepo
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), com.example.update.AppUpdateConfig.DEFAULT_GITHUB_REPO)
+
+    val autoCheckUpdates: StateFlow<Boolean> = prefsRepo.autoCheckUpdates
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+
+    val lastSkippedUpdateTag: StateFlow<String?> = prefsRepo.lastSkippedUpdateTag
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    fun setGithubUpdateRepo(repo: String) {
+        viewModelScope.launch {
+            prefsRepo.setGithubUpdateRepo(repo)
+        }
+    }
+
+    fun setAutoCheckUpdates(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setAutoCheckUpdates(enabled)
+        }
+    }
+
+    fun setLastSkippedUpdateTag(tag: String?) {
+        viewModelScope.launch {
+            prefsRepo.setLastSkippedUpdateTag(tag)
+        }
+    }
+
+    fun showToast(message: String) {
+        _toastMessage.tryEmit(message)
     }
 }

@@ -83,187 +83,12 @@ import com.example.data.model.UserReportEntity
 import com.example.ui.components.LanguagePickerSheet
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.formatConversationTime
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.CircularProgressIndicator
+import com.example.BuildConfig
 import com.example.ui.i18n.LocalStrings
-
-@Composable
-fun ProfileScreenContent(
-    user: PublicUserProfile?,
-    accounts: List<PublicUserProfile>,
-    onUpdateProfile: (displayName: String, bio: String, newPhotoUri: Uri?) -> Unit,
-    onSwitchAccount: (String) -> Unit,
-    onRegisterAnother: () -> Unit,
-    onOpenThemeStore: () -> Unit,
-    onOpenFontStore: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenPrivacy: () -> Unit,
-    onLogout: () -> Unit
-) {
-    val strings = LocalStrings.current
-    var showEditDialog by remember { mutableStateOf(false) }
-    var showSwitcherDialog by remember { mutableStateOf(false) }
-
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null && user != null) {
-            onUpdateProfile(user.displayName, user.bio, uri)
-        }
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 36.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Text(strings.profile, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        }
-
-        item {
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                tonalElevation = 2.dp
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(contentAlignment = Alignment.BottomEnd) {
-                        UserAvatar(
-                            name = user?.displayName ?: "ChatVibe",
-                            photoUri = user?.photoUri,
-                            size = 88.dp,
-                            isOnline = true,
-                            showOnlineBadge = false
-                        )
-                        Surface(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clickable {
-                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                },
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.AddAPhoto, contentDescription = strings.pickPhoto, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text(user?.displayName ?: "Guest", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text("@${user?.username ?: "user"}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-                    if (!user?.email.isNullOrBlank()) {
-                        Text(user!!.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (!user?.bio.isNullOrBlank()) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(user!!.bio, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(onClick = { showEditDialog = true }, shape = RoundedCornerShape(14.dp)) {
-                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(strings.editProfile)
-                        }
-                        OutlinedButton(onClick = { showSwitcherDialog = true }, shape = RoundedCornerShape(14.dp)) {
-                            Icon(Icons.Rounded.SwitchAccount, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("(${accounts.size})")
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)) {
-                Column {
-                    MenuRowItem(Icons.Rounded.Palette, strings.themeStore, onClick = onOpenThemeStore)
-                    MenuRowItem(Icons.Rounded.TextFields, strings.fontStore, onClick = onOpenFontStore)
-                    MenuRowItem(Icons.Rounded.Settings, strings.settings, onClick = onOpenSettings)
-                    MenuRowItem(Icons.Rounded.Shield, strings.privacySecurity, onClick = onOpenPrivacy)
-                    MenuRowItem(Icons.Rounded.PersonAdd, strings.addAnotherAccount, onClick = onRegisterAnother)
-                }
-            }
-        }
-
-        item {
-            OutlinedButton(
-                onClick = onLogout,
-                modifier = Modifier.fillMaxWidth().height(52.dp).testTag("logout_button"),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                Spacer(Modifier.width(8.dp))
-                Text(strings.logout, color = MaterialTheme.colorScheme.error)
-            }
-        }
-    }
-
-    if (showEditDialog && user != null) {
-        var name by remember { mutableStateOf(user.displayName) }
-        var bio by remember { mutableStateOf(user.bio) }
-        AlertDialog(
-            onDismissRequest = { showEditDialog = false },
-            title = { Text(strings.editProfile) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(strings.displayName) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = bio, onValueChange = { if (it.length <= 160) bio = it }, label = { Text(strings.bioOptional) }, maxLines = 3, modifier = Modifier.fillMaxWidth())
-                }
-            },
-            confirmButton = {
-                Button(onClick = { onUpdateProfile(name, bio, null); showEditDialog = false }) { Text(strings.saveChanges) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showEditDialog = false }) { Text(strings.cancel) }
-            }
-        )
-    }
-
-    if (showSwitcherDialog) {
-        AlertDialog(
-            onDismissRequest = { showSwitcherDialog = false },
-            title = { Text(strings.switchAccount) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    accounts.forEach { acc ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    onSwitchAccount(acc.id)
-                                    showSwitcherDialog = false
-                                }
-                                .padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            UserAvatar(acc.displayName, acc.photoUri, size = 38.dp)
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(acc.displayName, style = MaterialTheme.typography.titleSmall)
-                                Text("@${acc.username}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            if (acc.id == user?.id) {
-                                Text("Active", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                            }
-                        }
-                    }
-                    TextButton(onClick = { showSwitcherDialog = false; onRegisterAnother() }) {
-                        Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(strings.addAnotherAccount)
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSwitcherDialog = false }) { Text(strings.close) }
-            }
-        )
-    }
-}
+import com.example.update.AppUpdateUiState
+import com.example.update.parseGitHubRepoSlug
 
 @Composable
 fun SettingsScreen(
@@ -275,10 +100,17 @@ fun SettingsScreen(
     onOpenThemeStore: () -> Unit,
     onOpenFontStore: () -> Unit,
     onOpenPrivacy: () -> Unit,
-    onOpenSetupInfo: () -> Unit
+    onOpenSetupInfo: () -> Unit,
+    githubUpdateRepo: String = "",
+    autoCheckUpdates: Boolean = true,
+    updateState: AppUpdateUiState = AppUpdateUiState.Idle,
+    onSaveGithubUpdateRepo: (String) -> Unit = {},
+    onToggleAutoCheckUpdates: (Boolean) -> Unit = {},
+    onCheckForUpdateNow: (String) -> Unit = {}
 ) {
     val strings = LocalStrings.current
     var showLanguagePicker by remember { mutableStateOf(false) }
+    var repoDraft by remember(githubUpdateRepo) { mutableStateOf(githubUpdateRepo) }
     BackHandler(onBack = onBack)
 
     Column(
@@ -410,6 +242,122 @@ fun SettingsScreen(
                         }
                         SwitchRow(strings.mediaAutoDownload, notifications.mediaAutoDownload) {
                             onNotificationsChange(notifications.copy(mediaAutoDownload = it))
+                        }
+                    }
+                }
+            }
+
+            // App Updates (GitHub Releases)
+            item {
+                val parsedRepo = remember(repoDraft) { parseGitHubRepoSlug(repoDraft) }
+                Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Rounded.SystemUpdate,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "App Updates",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    "Current version: v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = repoDraft,
+                            onValueChange = { repoDraft = it },
+                            label = { Text("GitHub Repository (owner/repo)") },
+                            placeholder = { Text("https://github.com/owner/repo") },
+                            singleLine = true,
+                            isError = repoDraft.isNotBlank() && parsedRepo == null,
+                            supportingText = {
+                                if (repoDraft.isNotBlank() && parsedRepo == null) {
+                                    Text("Enter a valid owner/repo or GitHub repository URL")
+                                } else if (parsedRepo != null) {
+                                    Text("API: api.github.com/repos/$parsedRepo/releases/latest")
+                                } else {
+                                    Text("Add your GitHub repo to enable automatic update checks")
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("update_repo_input")
+                        )
+
+                        SwitchRow("Auto-check on app launch", autoCheckUpdates, onToggleAutoCheckUpdates)
+
+                        val statusText = when (updateState) {
+                            is AppUpdateUiState.Checking -> "Checking GitHub Releases..."
+                            is AppUpdateUiState.UpToDate ->
+                                "Up to date (latest: ${updateState.checkedTag ?: "v${updateState.currentVersion}"})"
+                            is AppUpdateUiState.UpdateAvailable ->
+                                "Update available: ${updateState.release.tagName}"
+                            is AppUpdateUiState.Error -> updateState.message
+                            is AppUpdateUiState.RepoNotConfigured ->
+                                "Enter your GitHub repository above first."
+                            else -> null
+                        }
+                        if (!statusText.isNullOrBlank()) {
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (updateState is AppUpdateUiState.Error) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                }
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { onSaveGithubUpdateRepo(parsedRepo ?: repoDraft.trim()) },
+                                enabled = repoDraft.isBlank() || parsedRepo != null,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("save_update_repo_button")
+                            ) {
+                                Text("Save Repo")
+                            }
+                            Button(
+                                onClick = {
+                                    val target = parsedRepo ?: repoDraft.trim()
+                                    if (parsedRepo != null) onSaveGithubUpdateRepo(parsedRepo)
+                                    onCheckForUpdateNow(target)
+                                },
+                                enabled = updateState !is AppUpdateUiState.Checking,
+                                modifier = Modifier
+                                    .weight(1.2f)
+                                    .testTag("check_update_button")
+                            ) {
+                                if (updateState is AppUpdateUiState.Checking) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                                Text("Check Updates")
+                            }
                         }
                     }
                 }
@@ -663,7 +611,7 @@ private fun SwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean
 }
 
 @Composable
-private fun MenuRowItem(icon: ImageVector, label: String, onClick: () -> Unit) {
+internal fun MenuRowItem(icon: ImageVector, label: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
