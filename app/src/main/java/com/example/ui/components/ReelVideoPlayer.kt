@@ -56,6 +56,7 @@ fun ReelVideoPlayer(
 
     var mediaPlayer by remember(videoUri, retryToken) { mutableStateOf<MediaPlayer?>(null) }
     var isPrepared by remember(videoUri, retryToken) { mutableStateOf(false) }
+    var isBufferingState by remember(videoUri, retryToken) { mutableStateOf(true) }
     var textureViewRef by remember(videoUri, retryToken) { mutableStateOf<TextureView?>(null) }
     var videoWidth by remember(videoUri, retryToken) { mutableStateOf(0) }
     var videoHeight by remember(videoUri, retryToken) { mutableStateOf(0) }
@@ -132,6 +133,18 @@ fun ReelVideoPlayer(
         }
     }
 
+    // Buffering watchdog: never let a slow/stalled network spin indefinitely
+    LaunchedEffect(shouldPlay, isActive, isBufferingState, videoUri, retryToken) {
+        if (shouldPlay && isActive && isBufferingState) {
+            delay(if (isRemote) 12_000L else 6_000L)
+            if (isBufferingState && latestShouldPlay) {
+                isBufferingState = false
+                latestOnBuffering(false)
+                latestOnError()
+            }
+        }
+    }
+
     // Smooth progress bar update
     LaunchedEffect(shouldPlay, isActive, isPrepared, mediaPlayer) {
         while (shouldPlay && isActive && isPrepared) {
@@ -172,6 +185,7 @@ fun ReelVideoPlayer(
                     private var localPlayer: MediaPlayer? = null
 
                     override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                        isBufferingState = true
                         latestOnBuffering(true)
                         val surface = Surface(st)
                         localSurface = surface
@@ -188,7 +202,11 @@ fun ReelVideoPlayer(
                             )
                             player.setSurface(surface)
                             if (isRemote) {
-                                player.setDataSource(videoUri.toString())
+                                player.setDataSource(
+                                    context,
+                                    videoUri,
+                                    mapOf("User-Agent" to "ChatVibe/1.0")
+                                )
                             } else {
                                 player.setDataSource(context, videoUri)
                             }
@@ -207,6 +225,7 @@ fun ReelVideoPlayer(
                                     videoHeight = mp.videoHeight
                                     post { applyCenterCrop(this@apply, mp.videoWidth, mp.videoHeight) }
                                 }
+                                isBufferingState = false
                                 latestOnBuffering(false)
                                 if (latestShouldPlay) {
                                     runCatching {
@@ -219,9 +238,15 @@ fun ReelVideoPlayer(
                             }
                             player.setOnInfoListener { _, what, _ ->
                                 when (what) {
-                                    MediaPlayer.MEDIA_INFO_BUFFERING_START -> latestOnBuffering(true)
+                                    MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
+                                        isBufferingState = true
+                                        latestOnBuffering(true)
+                                    }
                                     MediaPlayer.MEDIA_INFO_BUFFERING_END,
-                                    MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> latestOnBuffering(false)
+                                    MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> {
+                                        isBufferingState = false
+                                        latestOnBuffering(false)
+                                    }
                                 }
                                 false
                             }
@@ -231,6 +256,7 @@ fun ReelVideoPlayer(
                             }
                             player.setOnErrorListener { _, _, _ ->
                                 isPrepared = false
+                                isBufferingState = false
                                 latestOnBuffering(false)
                                 latestOnError()
                                 true
@@ -238,6 +264,7 @@ fun ReelVideoPlayer(
                             player.prepareAsync()
                         }.onFailure {
                             isPrepared = false
+                            isBufferingState = false
                             latestOnBuffering(false)
                             latestOnError()
                         }

@@ -155,7 +155,7 @@ fun ProfileScreenContent(
     val myPosts = remember(posts) { posts.filter { it.isMine } }
     val myReels = remember(allReels) { allReels.filter { it.isMine } }
     val savedReels = remember(allReels, savedReelIds) { allReels.filter { it.reel.id in savedReelIds } }
-    val savedSongs = remember(savedSongIds) { SongCatalog.songs.filter { it.id in savedSongIds } }
+    val savedSongs = remember(savedSongIds) { SongCatalog.allSongs.filter { it.id in savedSongIds } }
     val profileSong = remember(profileSongId) { SongCatalog.byId(profileSongId) }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -587,13 +587,13 @@ fun ProfileScreenContent(
                 }
                 item {
                     Text(
-                        text = "Free Trending Songs (${SongCatalog.songs.size})",
+                        text = "Free Indian & Trending Songs (${SongCatalog.allSongs.size})",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                     )
                 }
-                items(SongCatalog.songs, key = { "all_${it.id}" }) { song ->
+                items(SongCatalog.allSongs, key = { "all_${it.id}" }) { song ->
                     ProfileSongRow(
                         song = song,
                         playerState = songPlayer,

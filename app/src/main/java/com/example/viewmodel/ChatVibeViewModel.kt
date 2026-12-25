@@ -23,9 +23,17 @@ import com.example.data.model.ReelUiItem
 import com.example.data.model.StoryUiItem
 import com.example.data.model.UserReportEntity
 import com.example.data.reels.AutoReelsCatalog
+import com.example.data.reels.IndianCategory
+import com.example.data.reels.IndianMusicApi
+import com.example.data.reels.MusicSourceFilter
+import com.example.data.reels.ReelSong
+import com.example.data.reels.SongCatalog
 import com.example.data.repository.ChatRepository
 import com.example.data.security.PasswordHasher
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -100,15 +108,147 @@ class ChatVibeViewModel(application: Application) : AndroidViewModel(application
 
     private val _autoReelBatches = MutableStateFlow(1)
 
-    val reels: StateFlow<List<ReelUiItem>> = combine(currentUserId, _autoReelBatches, appLanguage) { uid, batches, lang ->
-        Triple(uid, batches, lang == AppLanguage.HI)
-    }.flatMapLatest { (uid, batches, isHindi) ->
-        chatRepo.observeReels(uid.orEmpty(), autoBatchCount = batches, isHindi = isHindi)
+    private val _selectedReelCategory = MutableStateFlow(IndianMusicApi.reelCategories.first())
+    val selectedReelCategory: StateFlow<IndianCategory> = _selectedReelCategory.asStateFlow()
+
+    private val _indianReelTemplates = MutableStateFlow<List<AutoReelsCatalog.AutoReelTemplate>>(emptyList())
+
+    private val _isLoadingIndianReels = MutableStateFlow(false)
+    val isLoadingIndianReels: StateFlow<Boolean> = _isLoadingIndianReels.asStateFlow()
+
+    private val _indianSongs = MutableStateFlow<List<ReelSong>>(SongCatalog.songs)
+    val indianSongs: StateFlow<List<ReelSong>> = _indianSongs.asStateFlow()
+
+    private val _isLoadingIndianSongs = MutableStateFlow(false)
+    val isLoadingIndianSongs: StateFlow<Boolean> = _isLoadingIndianSongs.asStateFlow()
+
+    private val _selectedSongCategory = MutableStateFlow(IndianMusicApi.songCategories.first())
+    val selectedSongCategory: StateFlow<IndianCategory> = _selectedSongCategory.asStateFlow()
+
+    private val _selectedSongSource = MutableStateFlow(MusicSourceFilter.ALL)
+    val selectedSongSource: StateFlow<MusicSourceFilter> = _selectedSongSource.asStateFlow()
+
+    private val _songSearchQuery = MutableStateFlow("")
+    val songSearchQuery: StateFlow<String> = _songSearchQuery.asStateFlow()
+
+    private var nextCategoryIdx = 1
+    private var indianReelsJob: Job? = null
+    private var indianSongsJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            val savedJson = prefsRepo.savedDynamicSongsJson.firstOrNull()
+            SongCatalog.restoreFromJson(savedJson)
+        }
+        // Auto-load real Indian reels & trending free Indian songs on startup
+        fetchIndianReelsForCategory(IndianMusicApi.reelCategories.first(), replace = true)
+        loadIndianSongs(
+            query = IndianMusicApi.songCategories.first().query,
+            source = MusicSourceFilter.ALL
+        )
+    }
+
+    val reels: StateFlow<List<ReelUiItem>> = combine(
+        currentUserId,
+        _autoReelBatches,
+        appLanguage,
+        _indianReelTemplates
+    ) { uid, batches, lang, remote ->
+        Quad(uid, batches, lang == AppLanguage.HI, remote)
+    }.flatMapLatest { (uid, batches, isHindi, remote) ->
+        chatRepo.observeReels(uid.orEmpty(), autoBatchCount = batches, isHindi = isHindi, remoteTemplates = remote)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    fun loadMoreReels() {
-        _autoReelBatches.value = (_autoReelBatches.value + 1).coerceAtMost(50)
+    fun selectReelCategory(category: IndianCategory) {
+        if (_selectedReelCategory.value.id == category.id && _indianReelTemplates.value.isNotEmpty()) return
+        _selectedReelCategory.value = category
+        _autoReelBatches.value = 1
+        fetchIndianReelsForCategory(category, replace = true)
     }
+
+    fun loadMoreReels() {
+        val categories = IndianMusicApi.reelCategories
+        if (nextCategoryIdx < categories.size && _selectedReelCategory.value.id == "trending") {
+            val nextCat = categories[nextCategoryIdx++]
+            fetchIndianReelsForCategory(nextCat, replace = false)
+        } else {
+            _autoReelBatches.value = (_autoReelBatches.value + 1).coerceAtMost(50)
+        }
+    }
+
+    private fun fetchIndianReelsForCategory(category: IndianCategory, replace: Boolean) {
+        if (replace) {
+            indianReelsJob?.cancel()
+        }
+        val launched = viewModelScope.launch {
+            _isLoadingIndianReels.value = true
+            val fetched = try {
+                IndianMusicApi.fetchIndianVideoReels(category, limit = 18)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (fetched.isNotEmpty()) {
+                AutoReelsCatalog.registerIndianTemplates(fetched)
+                if (replace) {
+                    _indianReelTemplates.value = fetched
+                } else {
+                    val existingKeys = _indianReelTemplates.value.mapTo(mutableSetOf()) { it.key }
+                    _indianReelTemplates.value = _indianReelTemplates.value + fetched.filter { it.key !in existingKeys }
+                }
+            }
+            _isLoadingIndianReels.value = false
+        }
+        if (replace) {
+            indianReelsJob = launched
+        }
+    }
+
+    fun selectSongCategory(category: IndianCategory) {
+        _selectedSongCategory.value = category
+        _songSearchQuery.value = ""
+        val effectiveSource = if (category.sourceFilter == MusicSourceFilter.FULL_TRACKS) {
+            MusicSourceFilter.FULL_TRACKS
+        } else {
+            _selectedSongSource.value
+        }
+        loadIndianSongs(query = category.query, source = effectiveSource)
+    }
+
+    fun selectSongSource(source: MusicSourceFilter) {
+        _selectedSongSource.value = source
+        val q = _songSearchQuery.value.ifBlank { _selectedSongCategory.value.query }
+        loadIndianSongs(query = q, source = source)
+    }
+
+    fun searchIndianSongs(query: String) {
+        _songSearchQuery.value = query.trim()
+        val effectiveQuery = query.trim().ifBlank { _selectedSongCategory.value.query }
+        loadIndianSongs(query = effectiveQuery, source = _selectedSongSource.value)
+    }
+
+    private fun loadIndianSongs(query: String, source: MusicSourceFilter) {
+        indianSongsJob?.cancel()
+        indianSongsJob = viewModelScope.launch {
+            _isLoadingIndianSongs.value = true
+            val results = try {
+                IndianMusicApi.searchIndianSongs(query = query, source = source, limit = 26)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (results.isNotEmpty()) {
+                _indianSongs.value = results
+            } else if (_indianSongs.value.isEmpty()) {
+                _indianSongs.value = SongCatalog.songs
+            }
+            _isLoadingIndianSongs.value = false
+        }
+    }
+
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
     val savedReelIds: StateFlow<Set<String>> = prefsRepo.savedReelIds
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
@@ -209,6 +349,7 @@ class ChatVibeViewModel(application: Application) : AndroidViewModel(application
     fun toggleSaveSong(songId: String, songTitle: String) {
         viewModelScope.launch {
             val saved = prefsRepo.toggleSavedSong(songId)
+            persistSavedDynamicSongs()
             _toastMessage.tryEmit(if (saved) "Saved \"$songTitle\" to Songs" else "Removed \"$songTitle\"")
         }
     }
@@ -216,11 +357,23 @@ class ChatVibeViewModel(application: Application) : AndroidViewModel(application
     fun setProfileSong(songId: String?, songTitle: String? = null) {
         viewModelScope.launch {
             prefsRepo.setProfileSongId(songId)
+            persistSavedDynamicSongs(extraId = songId)
             _toastMessage.tryEmit(
                 if (songId.isNullOrBlank()) "Profile song removed"
                 else "Profile song set: ${songTitle.orEmpty()}"
             )
         }
+    }
+
+    private suspend fun persistSavedDynamicSongs(extraId: String? = null) {
+        val ids = savedSongIds.value.toMutableSet().apply {
+            profileSongId.value?.let { add(it) }
+            if (!extraId.isNullOrBlank()) add(extraId)
+        }
+        val toSave = ids.mapNotNull { id -> SongCatalog.byId(id) }.filterNot { idSong ->
+            SongCatalog.songs.any { it.id == idSong.id }
+        }
+        prefsRepo.setSavedDynamicSongsJson(SongCatalog.serializeList(toSave))
     }
 
     fun setProfileWebsite(website: String) {
@@ -695,5 +848,61 @@ class ChatVibeViewModel(application: Application) : AndroidViewModel(application
 
     fun showToast(message: String) {
         _toastMessage.tryEmit(message)
+    }
+
+    val archivedStories: StateFlow<List<StoryUiItem>> = currentUserId
+        .flatMapLatest { uid ->
+            if (uid.isNullOrBlank()) flowOf(emptyList()) else chatRepo.observeArchivedStories(uid)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val watchHistory: StateFlow<List<com.example.data.model.WatchHistoryEntity>> = currentUserId
+        .flatMapLatest { uid ->
+            if (uid.isNullOrBlank()) flowOf(emptyList()) else chatRepo.observeWatchHistory(uid)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    fun reShareArchivedStory(storyItem: StoryUiItem) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            chatRepo.reShareArchivedStory(storyItem.story, uid)
+                .onSuccess { _toastMessage.tryEmit("Story re-shared for 24h!") }
+                .onFailure { _toastMessage.tryEmit(it.message ?: "Failed to re-share story") }
+        }
+    }
+
+    fun logWatchHistory(
+        type: com.example.data.model.WatchHistoryType,
+        itemId: String,
+        title: String,
+        subtitle: String = "",
+        mediaPath: String? = null,
+        songId: String? = null
+    ) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            chatRepo.logWatchHistory(
+                userId = uid,
+                type = type,
+                itemId = itemId,
+                title = title,
+                subtitle = subtitle,
+                mediaPath = mediaPath,
+                songId = songId
+            )
+        }
+    }
+
+    fun deleteWatchHistoryItem(entryId: String) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch { chatRepo.deleteWatchHistoryItem(entryId, uid) }
+    }
+
+    fun clearWatchHistory() {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            chatRepo.clearWatchHistory(uid)
+            _toastMessage.tryEmit("Watch history cleared")
+        }
     }
 }

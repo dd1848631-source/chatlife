@@ -606,7 +606,8 @@ class ChatRepository(
     fun observeReels(
         currentUserId: String,
         autoBatchCount: Int = 1,
-        isHindi: Boolean = false
+        isHindi: Boolean = false,
+        remoteTemplates: List<AutoReelsCatalog.AutoReelTemplate> = emptyList()
     ): Flow<List<ReelUiItem>> =
         combine(
             dao.observeReels(),
@@ -634,7 +635,7 @@ class ChatRepository(
                 )
             }
 
-            val autoItems = AutoReelsCatalog.buildBatch(autoBatchCount, isHindi).map { (entity, template) ->
+            val autoItems = AutoReelsCatalog.buildBatch(autoBatchCount, isHindi, remoteTemplates).map { (entity, template) ->
                 val reelLikes = likesByReel[entity.id].orEmpty()
                 val reelComments = commentsByReel[entity.id].orEmpty()
                 ReelUiItem(
@@ -935,6 +936,80 @@ class ChatRepository(
                 )
             )
         }
+    }
+
+    // Permanent Story Archive (every story ever posted by user, even after 24h expiry)
+    fun observeArchivedStories(userId: String): Flow<List<StoryUiItem>> =
+        combine(
+            dao.observeAllStoriesByAuthor(userId),
+            dao.observeUserById(userId)
+        ) { stories, author ->
+            stories.map { story ->
+                StoryUiItem(
+                    story = story,
+                    authorName = author?.displayName ?: "You",
+                    authorUsername = author?.username ?: "me",
+                    authorPhotoUri = author?.photoUri,
+                    isMine = true,
+                    isAuto = false
+                )
+            }
+        }
+
+    suspend fun reShareArchivedStory(story: StoryEntity, userId: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            try {
+                if (story.authorUserId != userId) {
+                    return@withContext Result.failure(SecurityException("You can only re-share your own stories."))
+                }
+                val newId = "story_${UUID.randomUUID()}"
+                val copy = story.copy(
+                    id = newId,
+                    createdAtMs = System.currentTimeMillis()
+                )
+                dao.insertStory(copy)
+                Result.success(newId)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    // Watch History (complete permanent timeline from first app use)
+    fun observeWatchHistory(userId: String): Flow<List<com.example.data.model.WatchHistoryEntity>> =
+        dao.observeWatchHistory(userId)
+
+    suspend fun logWatchHistory(
+        userId: String,
+        type: com.example.data.model.WatchHistoryType,
+        itemId: String,
+        title: String,
+        subtitle: String = "",
+        mediaPath: String? = null,
+        songId: String? = null
+    ) {
+        if (userId.isBlank() || itemId.isBlank()) return
+        // Deduplicate rapid repeated logs using stable per-type-per-item key so watchedAt updates cleanly
+        val id = "wh_${type.name.lowercase()}_${itemId.hashCode()}_${userId.take(8)}"
+        val entry = com.example.data.model.WatchHistoryEntity(
+            id = id,
+            userId = userId,
+            itemType = type.name,
+            itemId = itemId,
+            title = title.trim().ifBlank { type.name },
+            subtitle = subtitle.trim(),
+            mediaPath = mediaPath,
+            songId = songId,
+            watchedAtMs = System.currentTimeMillis()
+        )
+        runCatching { dao.insertWatchHistory(entry) }
+    }
+
+    suspend fun deleteWatchHistoryItem(entryId: String, userId: String) {
+        dao.deleteWatchHistoryItem(entryId, userId)
+    }
+
+    suspend fun clearWatchHistory(userId: String) {
+        dao.clearWatchHistory(userId)
     }
 
     private fun copyMediaToInternal(

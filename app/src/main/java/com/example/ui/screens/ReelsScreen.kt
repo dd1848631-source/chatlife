@@ -88,7 +88,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.ConversationListItem
 import com.example.data.model.ReelCommentUiItem
 import com.example.data.model.ReelUiItem
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import com.example.data.reels.AutoReelsCatalog
+import com.example.data.reels.IndianCategory
+import com.example.data.reels.IndianMusicApi
+import com.example.data.reels.NetworkMonitor
 import com.example.data.reels.ReelSong
 import com.example.data.reels.SongCatalog
 import com.example.ui.components.KeyboardFontRegistry
@@ -135,7 +143,13 @@ fun ReelsScreen(
     onDeleteComment: (String) -> Unit,
     onShareReelToChat: (conversationId: String, reel: ReelUiItem) -> Unit,
     onLoadMoreReels: () -> Unit = {},
-    onShowMessage: (String) -> Unit = {}
+    onShowMessage: (String) -> Unit = {},
+    selectedReelCategory: IndianCategory = IndianMusicApi.reelCategories.first(),
+    isLoadingIndianReels: Boolean = false,
+    onSelectReelCategory: (IndianCategory) -> Unit = {},
+    onOpenMusicExplorer: () -> Unit = {},
+    onOpenCamera: (StudioMediaTarget) -> Unit = {},
+    onLogReelWatched: (ReelUiItem) -> Unit = {}
 ) {
     val strings = LocalStrings.current
     val context = LocalContext.current
@@ -257,6 +271,9 @@ fun ReelsScreen(
             }
 
             LaunchedEffect(pagerState.currentPage, displayedReels.size, selectedFilter) {
+                displayedReels.getOrNull(pagerState.currentPage)?.let { currentItem ->
+                    onLogReelWatched(currentItem)
+                }
                 if (selectedFilter == ReelFeedFilter.FOR_YOU &&
                     displayedReels.isNotEmpty() &&
                     pagerState.currentPage >= displayedReels.size - 3
@@ -308,15 +325,19 @@ fun ReelsScreen(
             }
         }
 
-        // Clean Instagram-style Top Bar ("Reels ▾" left, Camera right)
-        Row(
+        // Clean Instagram-style Top Bar ("Reels ▾" left, Music & Camera right) + Indian Category Chips
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
                 .background(
-                    Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.58f), Color.Transparent))
+                    Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent))
                 )
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+        ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -360,6 +381,21 @@ fun ReelsScreen(
                             )
                         }
                     }
+                    val isSlowNet = remember(isLoadingIndianReels) { NetworkMonitor.isSlowNetwork() }
+                    if (isSlowNet) {
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFD97706).copy(alpha = 0.88f)
+                        ) {
+                            Text(
+                                text = "Slow net",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
                 }
                 DropdownMenu(
                     expanded = showFilterMenu,
@@ -394,10 +430,18 @@ fun ReelsScreen(
                     }
                 }
                 IconButton(
-                    onClick = {
-                        preselectedSongForCreate = null
-                        showCreateSheet = true
-                    },
+                    onClick = onOpenMusicExplorer,
+                    modifier = Modifier.size(48.dp).testTag("reels_indian_music_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.LibraryMusic,
+                        contentDescription = "Indian Songs",
+                        tint = Color.White,
+                        modifier = Modifier.size(25.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { onOpenCamera(StudioMediaTarget.REEL) },
                     modifier = Modifier.size(48.dp).testTag("post_reel_button")
                 ) {
                     Icon(
@@ -408,6 +452,47 @@ fun ReelsScreen(
                     )
                 }
             }
+        }
+
+        // Indian Reels Category Chips (like YouTube / Instagram / Facebook Reels)
+        if (!cleanViewEnabled && selectedFilter == ReelFeedFilter.FOR_YOU) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 2.dp)
+            ) {
+                items(IndianMusicApi.reelCategories, key = { it.id }) { cat ->
+                    val selected = cat.id == selectedReelCategory.id
+                    Surface(
+                        onClick = { onSelectReelCategory(cat) },
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (selected) Color.White else Color.Black.copy(alpha = 0.48f),
+                        modifier = Modifier.testTag("reel_cat_${cat.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = cat.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) Color.Black else Color.White
+                            )
+                            if (selected && isLoadingIndianReels) {
+                                Spacer(Modifier.width(6.dp))
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    strokeWidth = 1.6.dp,
+                                    color = Color.Black
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
         }
     }
 
@@ -604,6 +689,7 @@ private fun InstagramReelPage(
     var isBuffering by remember(item.reel.id) { mutableStateOf(true) }
     var hasPlaybackError by remember(item.reel.id) { mutableStateOf(false) }
     var retryToken by remember(item.reel.id) { mutableIntStateOf(0) }
+    var hasRenderedOnce by remember(item.reel.id, retryToken) { mutableStateOf(false) }
     var showHeartBurst by remember { mutableStateOf(false) }
     var showMuteIndicator by remember { mutableStateOf(false) }
     var captionExpanded by remember { mutableStateOf(false) }
@@ -687,11 +773,32 @@ private fun InstagramReelPage(
                 playbackSpeed = playbackSpeed,
                 looping = !autoScrollEnabled,
                 retryToken = retryToken,
-                onBufferingChange = { isBuffering = it },
-                onError = { hasPlaybackError = true },
+                onBufferingChange = { buffering ->
+                    isBuffering = buffering
+                    if (!buffering && !hasPlaybackError) hasRenderedOnce = true
+                },
+                onError = {
+                    isBuffering = false
+                    hasPlaybackError = true
+                },
                 onCompleted = { if (autoScrollEnabled) onAutoScrollNext() },
                 onProgress = { progress = it },
                 modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        // Artwork poster overlay while preparing or errored so slow networks never flash black
+        if ((!hasRenderedOnce || hasPlaybackError || !canPlay) && !linkedSong.artworkUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = linkedSong.artworkUrl,
+                contentDescription = linkedSong.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
             )
         }
 
@@ -708,22 +815,62 @@ private fun InstagramReelPage(
 
         // Buffering / Retry UI
         if (isBuffering && canPlay && !hasPlaybackError) {
-            Column(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = Color.Black.copy(alpha = 0.56f),
+                modifier = Modifier.align(Alignment.Center)
             ) {
-                CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp)
-                Text(strings.reelBuffering, color = Color.White.copy(alpha = 0.82f), style = MaterialTheme.typography.labelMedium)
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = strings.reelBuffering,
+                        color = Color.White.copy(alpha = 0.92f),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
             }
         } else if (hasPlaybackError || !canPlay) {
-            Column(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = Color.Black.copy(alpha = 0.68f),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(28.dp))
+                    .clickable {
+                        hasPlaybackError = false
+                        hasRenderedOnce = false
+                        isBuffering = true
+                        retryToken += 1
+                    }
+                    .testTag("reel_retry_button_${item.reel.id}")
             ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = strings.reelTapRetry, tint = Color.White, modifier = Modifier.size(44.dp))
-                Text(strings.reelTapRetry, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = strings.reelTapRetry,
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "Slow network • Tap Retry",
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
 

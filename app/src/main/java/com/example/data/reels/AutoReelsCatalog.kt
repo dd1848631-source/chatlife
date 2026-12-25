@@ -1,11 +1,11 @@
 package com.example.data.reels
 
 import com.example.data.model.ReelEntity
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * Curated catalog of live-verified HTTPS MP4 video streams (HTTP 200 video/mp4)
- * used to auto-populate ChatVibe's endless Reels discovery feed immediately on launch.
- * Previously used Google gtv-videos-bucket URLs returned HTTP 403 and failed playback.
+ * Curated catalog of live-verified HTTPS MP4 video streams plus dynamically fetched
+ * real Indian Music Video Reels from Apple's official iTunes India API.
  */
 object AutoReelsCatalog {
 
@@ -21,8 +21,12 @@ object AutoReelsCatalog {
         val songId: String,
         val musicLabel: String,
         val fontStyleId: String,
-        val baseLikes: Int
+        val baseLikes: Int,
+        val artworkUrl: String? = null,
+        val category: String = "Trending"
     )
+
+    private val dynamicIndianTemplates = CopyOnWriteArrayList<AutoReelTemplate>()
 
     val templates: List<AutoReelTemplate> = listOf(
         AutoReelTemplate(
@@ -49,7 +53,7 @@ object AutoReelsCatalog {
             captionEn = "Peaceful morning escape in full bloom 🦋🌼",
             captionHi = "सुबह की शांति और खिलते फूलों का खूबसूरत नज़ारा 🦋🌼",
             songId = "song_golden_horizon",
-            musicLabel = "Golden Horizon • Ananya Lo-Fi",
+            musicLabel = "Golden Horizon Lo-Fi • Ananya Lo-Fi",
             fontStyleId = "playfair_display",
             baseLikes = 2430
         ),
@@ -195,19 +199,74 @@ object AutoReelsCatalog {
         )
     )
 
+    fun registerIndianTemplates(newItems: List<AutoReelTemplate>) {
+        val existingKeys = dynamicIndianTemplates.mapTo(mutableSetOf()) { it.key }
+        newItems.forEach { item ->
+            if (existingKeys.add(item.key)) {
+                dynamicIndianTemplates.add(item)
+            }
+        }
+    }
+
     fun isRemoteVideo(pathOrUrl: String): Boolean =
         pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")
 
     fun findCreatorByUsername(username: String): AutoReelTemplate? =
-        templates.firstOrNull { it.creatorUsername == username }
+        dynamicIndianTemplates.firstOrNull { it.creatorUsername == username }
+            ?: templates.firstOrNull { it.creatorUsername == username }
 
     fun findTemplateByReelIdOrUrl(reelId: String, videoPath: String): AutoReelTemplate? =
-        templates.firstOrNull { reelId.startsWith("auto_${it.key}_") || videoPath == it.videoUrl }
+        dynamicIndianTemplates.firstOrNull { reelId.startsWith("auto_${it.key}_") || videoPath == it.videoUrl }
+            ?: templates.firstOrNull { reelId.startsWith("auto_${it.key}_") || videoPath == it.videoUrl }
 
-    fun buildBatch(batchCount: Int, isHindi: Boolean): List<Pair<ReelEntity, AutoReelTemplate>> {
+    fun buildBatch(
+        batchCount: Int,
+        isHindi: Boolean,
+        remoteTemplates: List<AutoReelTemplate> = emptyList()
+    ): List<Pair<ReelEntity, AutoReelTemplate>> {
+        val pool = if (remoteTemplates.isNotEmpty()) remoteTemplates else dynamicIndianTemplates.toList().ifEmpty { templates }
         val safeBatches = batchCount.coerceAtLeast(1)
-        val result = ArrayList<Pair<ReelEntity, AutoReelTemplate>>(safeBatches * templates.size)
+        val result = ArrayList<Pair<ReelEntity, AutoReelTemplate>>(safeBatches * pool.size)
         val now = System.currentTimeMillis()
+
+        if (remoteTemplates.isNotEmpty()) {
+            // Put real live Indian reels first without duplicating aggressively
+            remoteTemplates.forEachIndexed { idx, template ->
+                val stableId = "auto_${template.key}_b0"
+                val entity = ReelEntity(
+                    id = stableId,
+                    authorUserId = "auto_${template.creatorUsername}",
+                    videoPath = template.videoUrl,
+                    caption = if (isHindi) template.captionHi else template.captionEn,
+                    musicLabel = template.musicLabel,
+                    fontStyleId = template.fontStyleId,
+                    createdAtMs = now - ((idx + 1) * 12L * 60L * 1000L)
+                )
+                result.add(entity to template)
+            }
+            // Append looped fallback/extra batches for endless swipe
+            if (safeBatches > 1) {
+                for (batch in 1 until safeBatches) {
+                    val offset = (batch * 3) % pool.size
+                    for (idx in pool.indices) {
+                        val template = pool[(idx + offset) % pool.size]
+                        val stableId = "auto_${template.key}_b$batch"
+                        val entity = ReelEntity(
+                            id = stableId,
+                            authorUserId = "auto_${template.creatorUsername}",
+                            videoPath = template.videoUrl,
+                            caption = if (isHindi) template.captionHi else template.captionEn,
+                            musicLabel = template.musicLabel,
+                            fontStyleId = template.fontStyleId,
+                            createdAtMs = now - ((batch * pool.size + idx + 1) * 15L * 60L * 1000L)
+                        )
+                        result.add(entity to template)
+                    }
+                }
+            }
+            return result
+        }
+
         for (batch in 0 until safeBatches) {
             val offset = (batch * 3) % templates.size
             for (idx in templates.indices) {

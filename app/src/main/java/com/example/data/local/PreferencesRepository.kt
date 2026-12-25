@@ -69,6 +69,7 @@ class PreferencesRepository(private val context: Context) {
         val GITHUB_UPDATE_REPO = stringPreferencesKey("github_update_repo")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val LAST_SKIPPED_UPDATE_TAG = stringPreferencesKey("last_skipped_update_tag")
+        val SAVED_DYNAMIC_SONGS_JSON = stringPreferencesKey("saved_dynamic_songs_json")
     }
 
     val currentUserId: Flow<String?> = context.chatVibeDataStore.data.map { it[Keys.CURRENT_USER_ID] }
@@ -165,6 +166,10 @@ class PreferencesRepository(private val context: Context) {
 
     val lastSkippedUpdateTag: Flow<String?> = context.chatVibeDataStore.data.map { prefs ->
         prefs[Keys.LAST_SKIPPED_UPDATE_TAG]
+    }
+
+    val savedDynamicSongsJson: Flow<String?> = context.chatVibeDataStore.data.map { prefs ->
+        prefs[Keys.SAVED_DYNAMIC_SONGS_JSON]
     }
 
     suspend fun setCurrentUserId(userId: String?) {
@@ -340,6 +345,12 @@ class PreferencesRepository(private val context: Context) {
         context.chatVibeDataStore.edit { prefs ->
             if (tag.isNullOrBlank()) prefs.remove(Keys.LAST_SKIPPED_UPDATE_TAG)
             else prefs[Keys.LAST_SKIPPED_UPDATE_TAG] = tag.trim()
+        }
+    }
+
+    suspend fun setSavedDynamicSongsJson(rawJson: String) {
+        context.chatVibeDataStore.edit { prefs ->
+            prefs[Keys.SAVED_DYNAMIC_SONGS_JSON] = rawJson
         }
     }
 }

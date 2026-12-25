@@ -255,6 +255,22 @@ interface ChatVibeDao {
     @Query("SELECT * FROM stories WHERE id = :storyId LIMIT 1")
     suspend fun getStoryById(storyId: String): StoryEntity?
 
+    @Query("SELECT * FROM stories WHERE authorUserId = :authorUserId ORDER BY createdAtMs DESC")
+    fun observeAllStoriesByAuthor(authorUserId: String): Flow<List<StoryEntity>>
+
     @Query("DELETE FROM stories WHERE id = :storyId AND authorUserId = :authorUserId")
     suspend fun deleteOwnStory(storyId: String, authorUserId: String): Int
+
+    // Watch History (permanent log of Reels, Posts, Stories & Songs watched since start)
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertWatchHistory(entry: com.example.data.model.WatchHistoryEntity)
+
+    @Query("SELECT * FROM watch_history WHERE userId = :userId ORDER BY watchedAtMs DESC")
+    fun observeWatchHistory(userId: String): Flow<List<com.example.data.model.WatchHistoryEntity>>
+
+    @Query("DELETE FROM watch_history WHERE id = :entryId AND userId = :userId")
+    suspend fun deleteWatchHistoryItem(entryId: String, userId: String)
+
+    @Query("DELETE FROM watch_history WHERE userId = :userId")
+    suspend fun clearWatchHistory(userId: String)
 }

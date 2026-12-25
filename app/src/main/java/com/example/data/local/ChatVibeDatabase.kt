@@ -19,6 +19,7 @@ import com.example.data.model.ReelLikeEntity
 import com.example.data.model.StoryEntity
 import com.example.data.model.UserEntity
 import com.example.data.model.UserReportEntity
+import com.example.data.model.WatchHistoryEntity
 
 @Database(
     entities = [
@@ -34,9 +35,10 @@ import com.example.data.model.UserReportEntity
         ReelCommentEntity::class,
         PostEntity::class,
         PostLikeEntity::class,
-        StoryEntity::class
+        StoryEntity::class,
+        WatchHistoryEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class ChatVibeDatabase : RoomDatabase() {
@@ -151,13 +153,40 @@ abstract class ChatVibeDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `watch_history` (
+                        `id` TEXT NOT NULL,
+                        `userId` TEXT NOT NULL,
+                        `itemType` TEXT NOT NULL,
+                        `itemId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `subtitle` TEXT NOT NULL,
+                        `mediaPath` TEXT,
+                        `songId` TEXT,
+                        `watchedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_watch_history_userId_watchedAtMs` ON `watch_history` (`userId`, `watchedAtMs`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_watch_history_itemType_itemId` ON `watch_history` (`itemType`, `itemId`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): ChatVibeDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     ChatVibeDatabase::class.java,
                     "chatvibe_local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { INSTANCE = it }
             }
         }
     }

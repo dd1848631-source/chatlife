@@ -419,6 +419,32 @@ data class StoryUiItem(
     val isAuto: Boolean = false
 )
 
+enum class WatchHistoryType {
+    REEL,
+    POST,
+    STORY,
+    SONG
+}
+
+@Entity(
+    tableName = "watch_history",
+    indices = [
+        Index(value = ["userId", "watchedAtMs"]),
+        Index(value = ["itemType", "itemId"])
+    ]
+)
+data class WatchHistoryEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val itemType: String,
+    val itemId: String,
+    val title: String,
+    val subtitle: String = "",
+    val mediaPath: String? = null,
+    val songId: String? = null,
+    val watchedAtMs: Long = System.currentTimeMillis()
+)
+
 data class PrivacySettings(
     val showOnlineStatus: Boolean = true,
     val showLastSeen: Boolean = true,

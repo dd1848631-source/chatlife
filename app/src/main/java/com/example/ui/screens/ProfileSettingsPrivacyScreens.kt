@@ -83,6 +83,8 @@ import com.example.data.model.UserReportEntity
 import com.example.ui.components.LanguagePickerSheet
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.formatConversationTime
+import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.CircularProgressIndicator
 import com.example.BuildConfig
@@ -106,7 +108,11 @@ fun SettingsScreen(
     updateState: AppUpdateUiState = AppUpdateUiState.Idle,
     onSaveGithubUpdateRepo: (String) -> Unit = {},
     onToggleAutoCheckUpdates: (Boolean) -> Unit = {},
-    onCheckForUpdateNow: (String) -> Unit = {}
+    onCheckForUpdateNow: (String) -> Unit = {},
+    onOpenStoryArchive: () -> Unit = {},
+    onOpenWatchHistory: () -> Unit = {},
+    archivedStoriesCount: Int = 0,
+    watchHistoryCount: Int = 0
 ) {
     val strings = LocalStrings.current
     var showLanguagePicker by remember { mutableStateOf(false) }
@@ -359,6 +365,24 @@ fun SettingsScreen(
                                 Text("Check Updates")
                             }
                         }
+                    }
+                }
+            }
+
+            // Story Archive & Watch History
+            item {
+                Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface) {
+                    Column {
+                        MenuRowItem(
+                            Icons.Rounded.Archive,
+                            "Story Archive ($archivedStoriesCount)",
+                            onClick = onOpenStoryArchive
+                        )
+                        MenuRowItem(
+                            Icons.Rounded.History,
+                            "Watch History ($watchHistoryCount)",
+                            onClick = onOpenWatchHistory
+                        )
                     }
                 }
             }

@@ -62,7 +62,16 @@ import com.example.ui.theme.ChatVibeTheme
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.data.model.WatchHistoryType
 import com.example.ui.components.NewUpdateAvailableDialog
+import com.example.ui.media.MediaFilterCatalog
+import com.example.ui.media.MediaFilterPreset
+import com.example.ui.screens.EffectsCameraScreen
+import com.example.ui.screens.IndianMusicExplorerSheet
+import com.example.ui.screens.MediaStudioEditorScreen
+import com.example.ui.screens.StoryArchiveScreen
+import com.example.ui.screens.StudioMediaTarget
+import com.example.ui.screens.WatchHistoryScreen
 import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateUiState
 import com.example.viewmodel.ChatVibeViewModel
@@ -81,6 +90,9 @@ object ChatVibeRoutes {
     const val FONT_STORE = "font_store"
     const val SETTINGS = "settings"
     const val PRIVACY = "privacy"
+    const val STORY_ARCHIVE = "story_archive"
+    const val WATCH_HISTORY = "watch_history"
+    const val EFFECTS_CAMERA = "effects_camera"
 
     fun chatRoute(conversationId: String): String =
         "chat/${URLEncoder.encode(conversationId, "UTF-8")}"
@@ -128,6 +140,20 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
     val githubUpdateRepo by viewModel.githubUpdateRepo.collectAsStateWithLifecycle()
     val autoCheckUpdates by viewModel.autoCheckUpdates.collectAsStateWithLifecycle()
     val lastSkippedUpdateTag by viewModel.lastSkippedUpdateTag.collectAsStateWithLifecycle()
+    val selectedReelCategory by viewModel.selectedReelCategory.collectAsStateWithLifecycle()
+    val isLoadingIndianReels by viewModel.isLoadingIndianReels.collectAsStateWithLifecycle()
+    val indianSongs by viewModel.indianSongs.collectAsStateWithLifecycle()
+    val isLoadingIndianSongs by viewModel.isLoadingIndianSongs.collectAsStateWithLifecycle()
+    val selectedSongCategory by viewModel.selectedSongCategory.collectAsStateWithLifecycle()
+    val selectedSongSource by viewModel.selectedSongSource.collectAsStateWithLifecycle()
+    val songSearchQuery by viewModel.songSearchQuery.collectAsStateWithLifecycle()
+    val archivedStories by viewModel.archivedStories.collectAsStateWithLifecycle()
+    val watchHistory by viewModel.watchHistory.collectAsStateWithLifecycle()
+    var showIndianMusicExplorer by remember { mutableStateOf(false) }
+    var cameraTarget by remember { mutableStateOf(StudioMediaTarget.STORY) }
+    var editorRequest by remember {
+        mutableStateOf<Triple<android.net.Uri, StudioMediaTarget, Pair<MediaFilterPreset, Float>>?>(null)
+    }
 
     val context = LocalContext.current
     val callManager = remember(context.applicationContext) {
@@ -330,7 +356,19 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                                     onToggleSavePost = viewModel::toggleSavePost,
                                     onDeletePost = viewModel::deletePost,
                                     onDeleteStory = viewModel::deleteStory,
-                                    onMarkStorySeen = viewModel::markStorySeen,
+                                    onMarkStorySeen = { storyId ->
+                                        viewModel.markStorySeen(storyId)
+                                        stories.firstOrNull { it.story.id == storyId }?.let { st ->
+                                            viewModel.logWatchHistory(
+                                                type = WatchHistoryType.STORY,
+                                                itemId = st.story.id,
+                                                title = st.authorName,
+                                                subtitle = st.story.caption,
+                                                mediaPath = st.story.imagePath,
+                                                songId = st.story.songId
+                                            )
+                                        }
+                                    },
                                     onToggleFollowCreator = { username ->
                                         viewModel.toggleFollowCreator(username, "${strings.reelFollowing} @$username", "Unfollowed @$username")
                                     },
@@ -338,7 +376,12 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                                     onSetProfileSong = { songId, songTitle ->
                                         viewModel.setProfileSong(songId, songTitle)
                                     },
-                                    onShowMessage = viewModel::emitToast
+                                    onShowMessage = viewModel::emitToast,
+                                    onOpenMusicExplorer = { showIndianMusicExplorer = true },
+                                    onOpenCamera = { target ->
+                                        cameraTarget = target
+                                        navController.navigate(ChatVibeRoutes.EFFECTS_CAMERA)
+                                    }
                                 )
                             },
                             reelsTabContent = {
@@ -380,7 +423,24 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                                         viewModel.shareReelToChat(convId, reel, strings.reelShared)
                                     },
                                     onLoadMoreReels = viewModel::loadMoreReels,
-                                    onShowMessage = viewModel::emitToast
+                                    onShowMessage = viewModel::emitToast,
+                                    selectedReelCategory = selectedReelCategory,
+                                    isLoadingIndianReels = isLoadingIndianReels,
+                                    onSelectReelCategory = viewModel::selectReelCategory,
+                                    onOpenMusicExplorer = { showIndianMusicExplorer = true },
+                                    onOpenCamera = { target ->
+                                        cameraTarget = target
+                                        navController.navigate(ChatVibeRoutes.EFFECTS_CAMERA)
+                                    },
+                                    onLogReelWatched = { reelItem ->
+                                        viewModel.logWatchHistory(
+                                            type = WatchHistoryType.REEL,
+                                            itemId = reelItem.reel.id,
+                                            title = reelItem.reel.caption.ifBlank { "@${reelItem.authorUsername}" },
+                                            subtitle = "@${reelItem.authorUsername} • ${reelItem.reel.musicLabel}",
+                                            mediaPath = reelItem.reel.videoPath
+                                        )
+                                    }
                                 )
                             },
                             profileTabContent = {
@@ -617,6 +677,39 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                                     lastKnownTag = null,
                                     showDialogIfUpToDateOrError = true
                                 )
+                            },
+                            onOpenStoryArchive = { navController.navigate(ChatVibeRoutes.STORY_ARCHIVE) },
+                            onOpenWatchHistory = { navController.navigate(ChatVibeRoutes.WATCH_HISTORY) },
+                            archivedStoriesCount = archivedStories.size,
+                            watchHistoryCount = watchHistory.size
+                        )
+                    }
+
+                    composable(ChatVibeRoutes.STORY_ARCHIVE) {
+                        StoryArchiveScreen(
+                            archivedStories = archivedStories,
+                            onBack = { navController.popBackStack() },
+                            onReShareStory = viewModel::reShareArchivedStory,
+                            onDeleteStory = viewModel::deleteStory
+                        )
+                    }
+
+                    composable(ChatVibeRoutes.WATCH_HISTORY) {
+                        WatchHistoryScreen(
+                            history = watchHistory,
+                            onBack = { navController.popBackStack() },
+                            onDeleteItem = viewModel::deleteWatchHistoryItem,
+                            onClearAll = viewModel::clearWatchHistory
+                        )
+                    }
+
+                    composable(ChatVibeRoutes.EFFECTS_CAMERA) {
+                        EffectsCameraScreen(
+                            initialTarget = cameraTarget,
+                            onClose = { navController.popBackStack() },
+                            onMediaReadyForEditor = { uri, target, filter, glow ->
+                                navController.popBackStack()
+                                editorRequest = Triple(uri, target, filter to glow)
                             }
                         )
                     }
@@ -686,6 +779,50 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                             viewModel.setLastSkippedUpdateTag(current.release.tagName)
                         }
                         updateManager.dismissDialog()
+                    }
+                )
+            }
+
+            if (showIndianMusicExplorer) {
+                IndianMusicExplorerSheet(
+                    songs = indianSongs,
+                    isLoading = isLoadingIndianSongs,
+                    selectedCategory = selectedSongCategory,
+                    selectedSource = selectedSongSource,
+                    searchQuery = songSearchQuery,
+                    savedSongIds = savedSongIds,
+                    profileSongId = profileSongId,
+                    onSelectCategory = viewModel::selectSongCategory,
+                    onSelectSource = viewModel::selectSongSource,
+                    onSearch = viewModel::searchIndianSongs,
+                    onToggleSaveSong = { song ->
+                        viewModel.toggleSaveSong(song.id, song.title)
+                    },
+                    onSetProfileSong = { song ->
+                        viewModel.setProfileSong(song.id, song.title)
+                    },
+                    onDismiss = { showIndianMusicExplorer = false }
+                )
+            }
+
+            editorRequest?.let { (uri, target, fx) ->
+                MediaStudioEditorScreen(
+                    mediaUri = uri,
+                    target = target,
+                    initialFilter = fx.first,
+                    initialBeautyGlow = fx.second,
+                    onClose = { editorRequest = null },
+                    onPublishPhoto = { exportedUri, mediaTarget, caption, songId ->
+                        editorRequest = null
+                        if (mediaTarget == StudioMediaTarget.STORY) {
+                            viewModel.createStory(exportedUri, caption, songId)
+                        } else {
+                            viewModel.createPost(exportedUri, caption, songId)
+                        }
+                    },
+                    onPublishReel = { videoUri, caption, musicLabel, fontStyleId ->
+                        editorRequest = null
+                        viewModel.createReel(videoUri, caption, musicLabel, fontStyleId, strings.reelPosted)
                     }
                 )
             }

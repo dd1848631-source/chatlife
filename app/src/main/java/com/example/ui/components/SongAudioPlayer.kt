@@ -1,7 +1,11 @@
 package com.example.ui.components
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -12,6 +16,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import com.example.data.reels.ReelSong
 import kotlinx.coroutines.delay
 
@@ -20,9 +25,27 @@ import kotlinx.coroutines.delay
  * and the Instagram-style Profile Song anthem bar.
  */
 @Stable
-class SongPlayerState {
+class SongPlayerState(private val appContext: Context? = null) {
     private var mediaPlayer: MediaPlayer? = null
     private var isPrepared: Boolean = false
+    private val watchdogHandler = Handler(Looper.getMainLooper())
+    private val bufferingWatchdog = Runnable {
+        if (isBuffering && activeSongId != null) {
+            releaseInternal()
+            isBuffering = false
+            isPlaying = false
+            errorMessage = "Slow connection — tap play to retry"
+        }
+    }
+
+    private fun scheduleBufferingWatchdog() {
+        watchdogHandler.removeCallbacks(bufferingWatchdog)
+        watchdogHandler.postDelayed(bufferingWatchdog, 10_000L)
+    }
+
+    private fun cancelBufferingWatchdog() {
+        watchdogHandler.removeCallbacks(bufferingWatchdog)
+    }
 
     var activeSongId by mutableStateOf<String?>(null)
         private set
@@ -61,6 +84,7 @@ class SongPlayerState {
         progress = 0f
         currentMs = 0
         durationMs = 0
+        scheduleBufferingWatchdog()
 
         runCatching {
             val mp = MediaPlayer().apply {
@@ -70,9 +94,18 @@ class SongPlayerState {
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                         .build()
                 )
-                setDataSource(song.audioUrl)
+                if (appContext != null) {
+                    setDataSource(
+                        appContext,
+                        Uri.parse(song.audioUrl),
+                        mapOf("User-Agent" to "ChatVibe/1.0")
+                    )
+                } else {
+                    setDataSource(song.audioUrl)
+                }
                 setOnPreparedListener { prepared ->
                     if (mediaPlayer !== prepared) return@setOnPreparedListener
+                    cancelBufferingWatchdog()
                     this@SongPlayerState.isPrepared = true
                     this@SongPlayerState.isBuffering = false
                     this@SongPlayerState.durationMs = prepared.duration.coerceAtLeast(0)
@@ -82,6 +115,7 @@ class SongPlayerState {
                     }
                 }
                 setOnCompletionListener {
+                    cancelBufferingWatchdog()
                     this@SongPlayerState.isPlaying = false
                     this@SongPlayerState.progress = 0f
                     this@SongPlayerState.currentMs = 0
@@ -89,26 +123,34 @@ class SongPlayerState {
                 }
                 setOnInfoListener { _, what, _ ->
                     when (what) {
-                        MediaPlayer.MEDIA_INFO_BUFFERING_START -> this@SongPlayerState.isBuffering = true
-                        MediaPlayer.MEDIA_INFO_BUFFERING_END -> this@SongPlayerState.isBuffering = false
+                        MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
+                            this@SongPlayerState.isBuffering = true
+                            scheduleBufferingWatchdog()
+                        }
+                        MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
+                            this@SongPlayerState.isBuffering = false
+                            cancelBufferingWatchdog()
+                        }
                     }
                     false
                 }
                 setOnErrorListener { _, _, _ ->
+                    cancelBufferingWatchdog()
                     this@SongPlayerState.isPrepared = false
                     this@SongPlayerState.isBuffering = false
                     this@SongPlayerState.isPlaying = false
-                    this@SongPlayerState.errorMessage = "Unable to stream audio. Check connection."
+                    this@SongPlayerState.errorMessage = "Slow connection — tap play to retry"
                     true
                 }
                 prepareAsync()
             }
             mediaPlayer = mp
         }.onFailure {
+            cancelBufferingWatchdog()
             this@SongPlayerState.isPrepared = false
             this@SongPlayerState.isBuffering = false
             this@SongPlayerState.isPlaying = false
-            this@SongPlayerState.errorMessage = "Unable to stream audio."
+            this@SongPlayerState.errorMessage = "Slow connection — tap play to retry"
         }
     }
 
@@ -147,6 +189,7 @@ class SongPlayerState {
     }
 
     private fun releaseInternal() {
+        cancelBufferingWatchdog()
         isPrepared = false
         val mp = mediaPlayer
         mediaPlayer = null
@@ -162,7 +205,8 @@ class SongPlayerState {
 
 @Composable
 fun rememberSongPlayerState(): SongPlayerState {
-    val state = remember { SongPlayerState() }
+    val context = LocalContext.current.applicationContext
+    val state = remember(context) { SongPlayerState(context) }
 
     LaunchedEffect(state.isPlaying, state.activeSongId) {
         while (state.isPlaying && state.activeSongId != null) {

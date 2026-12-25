@@ -39,8 +39,10 @@ import androidx.compose.material.icons.rounded.AddBox
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Share
@@ -113,7 +115,10 @@ fun FeedScreen(
     onToggleFollowCreator: (String) -> Unit,
     onToggleSaveSong: (songId: String, songTitle: String) -> Unit,
     onSetProfileSong: (songId: String, songTitle: String) -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    onOpenMusicExplorer: () -> Unit = {},
+    onOpenCamera: (StudioMediaTarget) -> Unit = {},
+    onLogStoryViewed: (com.example.data.model.StoryUiItem) -> Unit = {}
 ) {
     val context = LocalContext.current
     val strings = LocalStrings.current
@@ -159,6 +164,16 @@ fun FeedScreen(
                 modifier = Modifier.weight(1f)
             )
             IconButton(
+                onClick = onOpenMusicExplorer,
+                modifier = Modifier.size(48.dp).testTag("feed_indian_music_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.LibraryMusic,
+                    contentDescription = "Indian Songs",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+            IconButton(
                 onClick = { showSavedOnly = !showSavedOnly },
                 modifier = Modifier.size(48.dp).testTag("feed_saved_filter_button")
             ) {
@@ -180,22 +195,26 @@ fun FeedScreen(
                     onDismissRequest = { showCreateMenu = false }
                 ) {
                     DropdownMenuItem(
+                        text = { Text("Effects Camera & Editor") },
+                        leadingIcon = { Icon(Icons.Rounded.CameraAlt, contentDescription = null) },
+                        onClick = { showCreateMenu = false; onOpenCamera(StudioMediaTarget.STORY) }
+                    )
+                    DropdownMenuItem(
                         text = { Text("New Post") },
                         leadingIcon = { Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null) },
-                        onClick = { showCreateMenu = false; showCreatePostSheet = true }
+                        onClick = { showCreateMenu = false; onOpenCamera(StudioMediaTarget.POST) }
                     )
                     DropdownMenuItem(
                         text = { Text("New Story") },
                         leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
-                        onClick = { showCreateMenu = false; showCreateStorySheet = true }
+                        onClick = { showCreateMenu = false; onOpenCamera(StudioMediaTarget.STORY) }
                     )
                     DropdownMenuItem(
                         text = { Text(strings.postReel) },
                         leadingIcon = { Icon(Icons.Rounded.VideoLibrary, contentDescription = null) },
                         onClick = {
                             showCreateMenu = false
-                            preselectedSong = null
-                            showCreateReelSheet = true
+                            onOpenCamera(StudioMediaTarget.REEL)
                         }
                     )
                 }
