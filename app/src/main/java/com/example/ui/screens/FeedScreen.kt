@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -81,11 +82,13 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.feed.FeedCatalog
 import com.example.data.model.PostUiItem
+import com.example.data.model.PremiumSettings
 import com.example.data.model.PublicUserProfile
 import com.example.data.model.ReelUiItem
 import com.example.data.model.StoryUiItem
 import com.example.data.reels.ReelSong
 import com.example.data.reels.SongCatalog
+import com.example.ui.components.ChatVibeBrandLogo
 import com.example.ui.components.UserAvatar
 import com.example.ui.i18n.LocalStrings
 import kotlinx.coroutines.delay
@@ -118,7 +121,9 @@ fun FeedScreen(
     onShowMessage: (String) -> Unit,
     onOpenMusicExplorer: () -> Unit = {},
     onOpenCamera: (StudioMediaTarget) -> Unit = {},
-    onLogStoryViewed: (com.example.data.model.StoryUiItem) -> Unit = {}
+    onLogStoryViewed: (com.example.data.model.StoryUiItem) -> Unit = {},
+    premium: PremiumSettings = PremiumSettings(),
+    onOpenPremium: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val strings = LocalStrings.current
@@ -157,12 +162,23 @@ fun FeedScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = strings.appName,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f)
+            ChatVibeBrandLogo(
+                title = strings.appName,
+                premium = premium,
+                iconSize = 32.dp,
+                onClick = onOpenPremium,
+                modifier = Modifier.weight(1f).testTag("feed_brand_logo")
             )
+            IconButton(
+                onClick = onOpenPremium,
+                modifier = Modifier.size(48.dp).testTag("feed_premium_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.WorkspacePremium,
+                    contentDescription = "ChatVibe Premium",
+                    tint = Color(0xFFFFB300)
+                )
+            }
             IconButton(
                 onClick = onOpenMusicExplorer,
                 modifier = Modifier.size(48.dp).testTag("feed_indian_music_button")

@@ -607,7 +607,9 @@ class ChatRepository(
         currentUserId: String,
         autoBatchCount: Int = 1,
         isHindi: Boolean = false,
-        remoteTemplates: List<AutoReelsCatalog.AutoReelTemplate> = emptyList()
+        remoteTemplates: List<AutoReelsCatalog.AutoReelTemplate> = emptyList(),
+        sessionSeed: Long = 0L,
+        watchedReelIds: Set<String> = emptySet()
     ): Flow<List<ReelUiItem>> =
         combine(
             dao.observeReels(),
@@ -635,7 +637,13 @@ class ChatRepository(
                 )
             }
 
-            val autoItems = AutoReelsCatalog.buildBatch(autoBatchCount, isHindi, remoteTemplates).map { (entity, template) ->
+            val autoItems = AutoReelsCatalog.buildBatch(
+                batchCount = autoBatchCount,
+                isHindi = isHindi,
+                remoteTemplates = remoteTemplates,
+                sessionSeed = sessionSeed,
+                watchedReelIds = watchedReelIds
+            ).map { (entity, template) ->
                 val reelLikes = likesByReel[entity.id].orEmpty()
                 val reelComments = commentsByReel[entity.id].orEmpty()
                 ReelUiItem(
@@ -764,7 +772,11 @@ class ChatRepository(
         }
 
     // Photo Posts (user Room posts first, followed by curated Instagram-style creator posts)
-    fun observePosts(currentUserId: String, isHindi: Boolean = false): Flow<List<PostUiItem>> =
+    fun observePosts(
+        currentUserId: String,
+        isHindi: Boolean = false,
+        sessionSeed: Long = 0L
+    ): Flow<List<PostUiItem>> =
         combine(
             dao.observeAllPosts(),
             dao.observeAllPostLikes(),
@@ -786,7 +798,7 @@ class ChatRepository(
                     isAuto = false
                 )
             }
-            val autoPosts = FeedCatalog.buildPostEntities(isHindi).map { (entity, tpl) ->
+            val autoPosts = FeedCatalog.buildPostEntities(isHindi, sessionSeed).map { (entity, tpl) ->
                 val postLikes = likesByPost[entity.id].orEmpty()
                 PostUiItem(
                     post = entity,
@@ -804,7 +816,11 @@ class ChatRepository(
         }
 
     // Stories (user 24h Room stories first, followed by curated creator stories)
-    fun observeStories(currentUserId: String, isHindi: Boolean = false): Flow<List<StoryUiItem>> {
+    fun observeStories(
+        currentUserId: String,
+        isHindi: Boolean = false,
+        sessionSeed: Long = 0L
+    ): Flow<List<StoryUiItem>> {
         val twentyFourHoursAgo = System.currentTimeMillis() - (24L * 60L * 60L * 1000L)
         return combine(
             dao.observeStoriesSince(twentyFourHoursAgo),
@@ -822,7 +838,7 @@ class ChatRepository(
                     isAuto = false
                 )
             }
-            val autoStories = FeedCatalog.buildStoryEntities(isHindi).map { (entity, tpl) ->
+            val autoStories = FeedCatalog.buildStoryEntities(isHindi, sessionSeed).map { (entity, tpl) ->
                 StoryUiItem(
                     story = entity,
                     authorName = tpl.creatorName,

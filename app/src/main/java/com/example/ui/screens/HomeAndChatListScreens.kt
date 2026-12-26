@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -87,8 +88,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.model.ConversationListItem
+import com.example.data.model.PremiumSettings
 import com.example.data.model.PrivacySettings
 import com.example.data.model.PublicUserProfile
+import com.example.ui.components.ChatVibeBrandLogo
 import com.example.ui.components.LocalModeNoticeBanner
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VibeWallpaperBackground
@@ -121,6 +124,8 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenPrivacy: () -> Unit,
     onOpenSetupInfo: () -> Unit,
+    premium: PremiumSettings = PremiumSettings(),
+    onOpenPremium: () -> Unit = {},
     feedTabContent: @Composable () -> Unit,
     reelsTabContent: @Composable () -> Unit,
     searchTabContent: @Composable () -> Unit,
@@ -220,7 +225,9 @@ fun HomeScreen(
                                 },
                                 onOpenThemeStore = onOpenThemeStore,
                                 onOpenSettings = onOpenSettings,
-                                onOpenSetupInfo = onOpenSetupInfo
+                                onOpenSetupInfo = onOpenSetupInfo,
+                                premium = premium,
+                                onOpenPremium = onOpenPremium
                             )
                             HomeTab.FEED -> feedTabContent()
                             HomeTab.REELS -> reelsTabContent()
@@ -275,7 +282,9 @@ private fun ChatListTab(
     onNewAction: () -> Unit,
     onOpenThemeStore: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenSetupInfo: () -> Unit
+    onOpenSetupInfo: () -> Unit,
+    premium: PremiumSettings = PremiumSettings(),
+    onOpenPremium: () -> Unit = {}
 ) {
     val strings = LocalStrings.current
     var searchQuery by remember { mutableStateOf("") }
@@ -300,13 +309,22 @@ private fun ChatListTab(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
-                Text(
-                    text = if (isGroupTab) strings.tabGroups else strings.appName,
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.Bold
-                )
+            Column(modifier = Modifier.weight(1f)) {
+                if (isGroupTab) {
+                    Text(
+                        text = strings.tabGroups,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        fontWeight = FontWeight.Bold
+                    )
+                } else {
+                    ChatVibeBrandLogo(
+                        title = strings.appName,
+                        premium = premium,
+                        iconSize = 32.dp,
+                        onClick = onOpenPremium
+                    )
+                }
                 Text(
                     text = strings.tagline,
                     style = MaterialTheme.typography.bodySmall,
@@ -314,6 +332,9 @@ private fun ChatListTab(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onOpenPremium, modifier = Modifier.testTag("home_premium_button")) {
+                    Icon(Icons.Rounded.WorkspacePremium, contentDescription = "ChatVibe Premium", tint = Color(0xFFFFB300))
+                }
                 IconButton(onClick = onOpenThemeStore, modifier = Modifier.testTag("home_theme_button")) {
                     Icon(Icons.Rounded.Palette, contentDescription = strings.themeStore, tint = MaterialTheme.colorScheme.primary)
                 }

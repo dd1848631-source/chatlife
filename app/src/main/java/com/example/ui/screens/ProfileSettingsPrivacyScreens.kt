@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SwitchAccount
 import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -103,7 +104,7 @@ fun SettingsScreen(
     onOpenFontStore: () -> Unit,
     onOpenPrivacy: () -> Unit,
     onOpenSetupInfo: () -> Unit,
-    githubUpdateRepo: String = "",
+    githubUpdateRepo: String = com.example.update.AppUpdateConfig.DEFAULT_GITHUB_REPO,
     autoCheckUpdates: Boolean = true,
     updateState: AppUpdateUiState = AppUpdateUiState.Idle,
     onSaveGithubUpdateRepo: (String) -> Unit = {},
@@ -112,7 +113,9 @@ fun SettingsScreen(
     onOpenStoryArchive: () -> Unit = {},
     onOpenWatchHistory: () -> Unit = {},
     archivedStoriesCount: Int = 0,
-    watchHistoryCount: Int = 0
+    watchHistoryCount: Int = 0,
+    premium: com.example.data.model.PremiumSettings = com.example.data.model.PremiumSettings(),
+    onOpenPremium: () -> Unit = {}
 ) {
     val strings = LocalStrings.current
     var showLanguagePicker by remember { mutableStateOf(false) }
@@ -137,6 +140,67 @@ fun SettingsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // ChatVibe Premium Card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = androidx.compose.ui.graphics.Color(0xFF281D08),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.5.dp,
+                        com.example.ui.components.PremiumGoldBrush
+                    ),
+                    onClick = onOpenPremium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_premium_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(com.example.ui.components.PremiumGoldBrush),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WorkspacePremium,
+                                contentDescription = "ChatVibe Premium",
+                                tint = androidx.compose.ui.graphics.Color(0xFF261700),
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (premium.isActive) "ChatVibe Premium • ACTIVE" else "ChatVibe Premium • ₹59/mo",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = androidx.compose.ui.graphics.Color(0xFFFFD54F)
+                            )
+                            Text(
+                                text = if (premium.isActive) {
+                                    "Custom ChatVibe photo icon & VIP perks unlocked"
+                                } else {
+                                    "Apna photo icon lagao, Gold badge, VIP themes & more"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.82f)
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = "Open Premium",
+                            tint = androidx.compose.ui.graphics.Color(0xFFFFD54F)
+                        )
+                    }
+                }
+            }
+
             // Language
             item {
                 Surface(
@@ -288,7 +352,7 @@ fun SettingsScreen(
                             value = repoDraft,
                             onValueChange = { repoDraft = it },
                             label = { Text("GitHub Repository (owner/repo)") },
-                            placeholder = { Text("https://github.com/owner/repo") },
+                            placeholder = { Text(com.example.update.AppUpdateConfig.DEFAULT_GITHUB_REPO) },
                             singleLine = true,
                             isError = repoDraft.isNotBlank() && parsedRepo == null,
                             supportingText = {
@@ -297,7 +361,7 @@ fun SettingsScreen(
                                 } else if (parsedRepo != null) {
                                     Text("API: api.github.com/repos/$parsedRepo/releases/latest")
                                 } else {
-                                    Text("Add your GitHub repo to enable automatic update checks")
+                                    Text("Default: ${com.example.update.AppUpdateConfig.DEFAULT_GITHUB_REPO}")
                                 }
                             },
                             modifier = Modifier

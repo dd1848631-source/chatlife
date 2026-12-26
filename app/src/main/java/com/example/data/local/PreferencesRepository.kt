@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -13,6 +14,7 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.BubbleShapeType
 import com.example.data.model.ChatCustomizationPrefs
 import com.example.data.model.NotificationSettings
+import com.example.data.model.PremiumSettings
 import com.example.data.model.PrivacySettings
 import com.example.data.model.WallpaperType
 import kotlinx.coroutines.flow.Flow
@@ -71,6 +73,15 @@ class PreferencesRepository(private val context: Context) {
         val LAST_SKIPPED_UPDATE_TAG = stringPreferencesKey("last_skipped_update_tag")
         val SAVED_DYNAMIC_SONGS_JSON = stringPreferencesKey("saved_dynamic_songs_json")
         val SONG_CLIPS_JSON = stringPreferencesKey("song_clips_json")
+
+        val PREMIUM_ACTIVE = booleanPreferencesKey("premium_active")
+        val PREMIUM_PLAN_ID = stringPreferencesKey("premium_plan_id")
+        val PREMIUM_EXPIRES_AT_MS = longPreferencesKey("premium_expires_at_ms")
+        val PREMIUM_CUSTOM_BRAND_ICON = stringPreferencesKey("premium_custom_brand_icon")
+        val PREMIUM_GOLD_BADGE = booleanPreferencesKey("premium_gold_badge")
+        val PREMIUM_GOLD_RING = booleanPreferencesKey("premium_gold_ring")
+        val PREMIUM_HD_AUDIO = booleanPreferencesKey("premium_hd_audio")
+        val PREMIUM_STEALTH_PRIVACY = booleanPreferencesKey("premium_stealth_privacy")
     }
 
     val currentUserId: Flow<String?> = context.chatVibeDataStore.data.map { it[Keys.CURRENT_USER_ID] }
@@ -158,7 +169,8 @@ class PreferencesRepository(private val context: Context) {
     }
 
     val githubUpdateRepo: Flow<String> = context.chatVibeDataStore.data.map { prefs ->
-        prefs[Keys.GITHUB_UPDATE_REPO] ?: com.example.update.AppUpdateConfig.DEFAULT_GITHUB_REPO
+        prefs[Keys.GITHUB_UPDATE_REPO]?.takeIf { it.isNotBlank() }
+            ?: com.example.update.AppUpdateConfig.DEFAULT_GITHUB_REPO
     }
 
     val autoCheckUpdates: Flow<Boolean> = context.chatVibeDataStore.data.map { prefs ->
@@ -175,6 +187,19 @@ class PreferencesRepository(private val context: Context) {
 
     val songClipsJson: Flow<String?> = context.chatVibeDataStore.data.map { prefs ->
         prefs[Keys.SONG_CLIPS_JSON]
+    }
+
+    val premiumSettings: Flow<PremiumSettings> = context.chatVibeDataStore.data.map { prefs ->
+        PremiumSettings(
+            isActive = prefs[Keys.PREMIUM_ACTIVE] ?: false,
+            planId = prefs[Keys.PREMIUM_PLAN_ID] ?: "popular_79",
+            expiresAtMs = prefs[Keys.PREMIUM_EXPIRES_AT_MS] ?: 0L,
+            customBrandIconPath = prefs[Keys.PREMIUM_CUSTOM_BRAND_ICON],
+            showGoldBadge = prefs[Keys.PREMIUM_GOLD_BADGE] ?: true,
+            showGoldRing = prefs[Keys.PREMIUM_GOLD_RING] ?: true,
+            hdAudioBoost = prefs[Keys.PREMIUM_HD_AUDIO] ?: true,
+            stealthPrivacy = prefs[Keys.PREMIUM_STEALTH_PRIVACY] ?: false
+        )
     }
 
     suspend fun setSongClipsJson(json: String) {
@@ -339,8 +364,13 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setGithubUpdateRepo(repo: String) {
+        val trimmed = repo.trim()
         context.chatVibeDataStore.edit { prefs ->
-            prefs[Keys.GITHUB_UPDATE_REPO] = repo.trim()
+            if (trimmed.isEmpty()) {
+                prefs.remove(Keys.GITHUB_UPDATE_REPO)
+            } else {
+                prefs[Keys.GITHUB_UPDATE_REPO] = trimmed
+            }
         }
     }
 
@@ -360,6 +390,55 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setSavedDynamicSongsJson(rawJson: String) {
         context.chatVibeDataStore.edit { prefs ->
             prefs[Keys.SAVED_DYNAMIC_SONGS_JSON] = rawJson
+        }
+    }
+
+    suspend fun activatePremium(planId: String, expiresAtMs: Long) {
+        context.chatVibeDataStore.edit { prefs ->
+            prefs[Keys.PREMIUM_ACTIVE] = true
+            prefs[Keys.PREMIUM_PLAN_ID] = planId
+            prefs[Keys.PREMIUM_EXPIRES_AT_MS] = expiresAtMs
+        }
+    }
+
+    suspend fun disablePremium() {
+        context.chatVibeDataStore.edit { prefs ->
+            prefs[Keys.PREMIUM_ACTIVE] = false
+            prefs[Keys.PREMIUM_STEALTH_PRIVACY] = false
+        }
+    }
+
+    suspend fun setCustomBrandIconPath(path: String?) {
+        context.chatVibeDataStore.edit { prefs ->
+            if (path.isNullOrBlank()) prefs.remove(Keys.PREMIUM_CUSTOM_BRAND_ICON)
+            else prefs[Keys.PREMIUM_CUSTOM_BRAND_ICON] = path
+        }
+    }
+
+    suspend fun setPremiumGoldBadge(enabled: Boolean) {
+        context.chatVibeDataStore.edit { prefs -> prefs[Keys.PREMIUM_GOLD_BADGE] = enabled }
+    }
+
+    suspend fun setPremiumGoldRing(enabled: Boolean) {
+        context.chatVibeDataStore.edit { prefs -> prefs[Keys.PREMIUM_GOLD_RING] = enabled }
+    }
+
+    suspend fun setPremiumHdAudio(enabled: Boolean) {
+        context.chatVibeDataStore.edit { prefs -> prefs[Keys.PREMIUM_HD_AUDIO] = enabled }
+    }
+
+    suspend fun setPremiumStealthPrivacy(enabled: Boolean) {
+        context.chatVibeDataStore.edit { prefs ->
+            prefs[Keys.PREMIUM_STEALTH_PRIVACY] = enabled
+            if (enabled) {
+                prefs[Keys.SHOW_ONLINE_STATUS] = false
+                prefs[Keys.SHOW_LAST_SEEN] = false
+                prefs[Keys.READ_RECEIPTS] = false
+            } else {
+                prefs[Keys.SHOW_ONLINE_STATUS] = true
+                prefs[Keys.SHOW_LAST_SEEN] = true
+                prefs[Keys.READ_RECEIPTS] = true
+            }
         }
     }
 }

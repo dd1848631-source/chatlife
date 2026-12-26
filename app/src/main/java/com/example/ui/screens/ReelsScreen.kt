@@ -149,7 +149,8 @@ fun ReelsScreen(
     onSelectReelCategory: (IndianCategory) -> Unit = {},
     onOpenMusicExplorer: () -> Unit = {},
     onOpenCamera: (StudioMediaTarget) -> Unit = {},
-    onLogReelWatched: (ReelUiItem) -> Unit = {}
+    onLogReelWatched: (ReelUiItem) -> Unit = {},
+    onRefreshReels: () -> Unit = {}
 ) {
     val strings = LocalStrings.current
     val context = LocalContext.current
@@ -428,6 +429,17 @@ fun ReelsScreen(
                     ) {
                         Icon(Icons.Rounded.Visibility, contentDescription = strings.reelShowUi, tint = Color.White)
                     }
+                }
+                IconButton(
+                    onClick = onRefreshReels,
+                    modifier = Modifier.size(48.dp).testTag("reels_refresh_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "New Reels",
+                        tint = Color.White,
+                        modifier = Modifier.size(25.dp)
+                    )
                 }
                 IconButton(
                     onClick = onOpenMusicExplorer,

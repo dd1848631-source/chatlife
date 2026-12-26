@@ -50,6 +50,7 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.HomeTab
 import com.example.ui.screens.IndividualChatScreen
 import com.example.ui.screens.LoginScreen
+import com.example.ui.screens.PremiumScreen
 import com.example.ui.screens.PrivacySecurityScreen
 import com.example.ui.screens.ProfileScreenContent
 import com.example.ui.screens.ReelsScreen
@@ -94,6 +95,7 @@ object ChatVibeRoutes {
     const val STORY_ARCHIVE = "story_archive"
     const val WATCH_HISTORY = "watch_history"
     const val EFFECTS_CAMERA = "effects_camera"
+    const val PREMIUM = "premium"
 
     fun chatRoute(conversationId: String): String =
         "chat/${URLEncoder.encode(conversationId, "UTF-8")}"
@@ -151,6 +153,7 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
     val songClips by viewModel.songClips.collectAsStateWithLifecycle()
     val archivedStories by viewModel.archivedStories.collectAsStateWithLifecycle()
     val watchHistory by viewModel.watchHistory.collectAsStateWithLifecycle()
+    val premiumSettings by viewModel.premiumSettings.collectAsStateWithLifecycle()
     var showIndianMusicExplorer by remember { mutableStateOf(false) }
     var cameraTarget by remember { mutableStateOf(StudioMediaTarget.STORY) }
     var editorRequest by remember {
@@ -190,14 +193,17 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
     var showSetupInfoDialog by remember { mutableStateOf(false) }
     var hasAutoCheckedUpdate by remember { mutableStateOf(false) }
 
-    LaunchedEffect(githubUpdateRepo, autoCheckUpdates) {
-        if (!hasAutoCheckedUpdate && autoCheckUpdates && githubUpdateRepo.isNotBlank()) {
+    LaunchedEffect(Unit) {
+        if (!hasAutoCheckedUpdate) {
             hasAutoCheckedUpdate = true
-            updateManager.checkForUpdate(
-                repoInput = githubUpdateRepo,
-                lastKnownTag = lastSkippedUpdateTag,
-                showDialogIfUpToDateOrError = false
-            )
+            val (repo, autoCheckEnabled, skippedTag) = viewModel.getUpdateLaunchConfig()
+            if (autoCheckEnabled && repo.isNotBlank()) {
+                updateManager.checkForUpdate(
+                    repoInput = repo,
+                    lastKnownTag = skippedTag,
+                    showDialogIfUpToDateOrError = false
+                )
+            }
         }
     }
 
@@ -332,6 +338,8 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                             onOpenSettings = { navController.navigate(ChatVibeRoutes.SETTINGS) },
                             onOpenPrivacy = { navController.navigate(ChatVibeRoutes.PRIVACY) },
                             onOpenSetupInfo = { showSetupInfoDialog = true },
+                            premium = premiumSettings,
+                            onOpenPremium = { navController.navigate(ChatVibeRoutes.PREMIUM) },
                             feedTabContent = {
                                 FeedScreen(
                                     currentUser = currentUser,
@@ -383,7 +391,9 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                                     onOpenCamera = { target ->
                                         cameraTarget = target
                                         navController.navigate(ChatVibeRoutes.EFFECTS_CAMERA)
-                                    }
+                                    },
+                                    premium = premiumSettings,
+                                    onOpenPremium = { navController.navigate(ChatVibeRoutes.PREMIUM) }
                                 )
                             },
                             reelsTabContent = {
@@ -442,7 +452,8 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                                             subtitle = "@${reelItem.authorUsername} • ${reelItem.reel.musicLabel}",
                                             mediaPath = reelItem.reel.videoPath
                                         )
-                                    }
+                                    },
+                                    onRefreshReels = viewModel::refreshReels
                                 )
                             },
                             searchTabContent = {
@@ -515,7 +526,9 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                                                 popUpTo(0) { inclusive = true }
                                             }
                                         }
-                                    }
+                                    },
+                                    premium = premiumSettings,
+                                    onOpenPremium = { navController.navigate(ChatVibeRoutes.PREMIUM) }
                                 )
                             }
                         )
@@ -695,7 +708,11 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                             onSaveGithubUpdateRepo = { repo ->
                                 viewModel.setGithubUpdateRepo(repo)
                                 viewModel.showToast(
-                                    if (repo.isBlank()) "Update repository cleared" else "Saved repo: $repo"
+                                    if (repo.isBlank()) {
+                                        "Reset to default repo: ${com.example.update.AppUpdateConfig.DEFAULT_GITHUB_REPO}"
+                                    } else {
+                                        "Saved repo: $repo"
+                                    }
                                 )
                             },
                             onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdates,
@@ -709,7 +726,28 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                             onOpenStoryArchive = { navController.navigate(ChatVibeRoutes.STORY_ARCHIVE) },
                             onOpenWatchHistory = { navController.navigate(ChatVibeRoutes.WATCH_HISTORY) },
                             archivedStoriesCount = archivedStories.size,
-                            watchHistoryCount = watchHistory.size
+                            watchHistoryCount = watchHistory.size,
+                            premium = premiumSettings,
+                            onOpenPremium = { navController.navigate(ChatVibeRoutes.PREMIUM) }
+                        )
+                    }
+
+                    composable(ChatVibeRoutes.PREMIUM) {
+                        PremiumScreen(
+                            premium = premiumSettings,
+                            appName = strings.appName,
+                            userName = currentUser?.displayName.orEmpty().ifBlank { "Creator" },
+                            onBack = { navController.popBackStack() },
+                            onActivatePlan = viewModel::activatePremiumPlan,
+                            onCancelPremium = viewModel::cancelPremiumPreview,
+                            onPickCustomBrandIcon = viewModel::setCustomBrandIcon,
+                            onResetCustomBrandIcon = viewModel::resetCustomBrandIcon,
+                            onToggleGoldBadge = viewModel::setPremiumGoldBadge,
+                            onToggleGoldRing = viewModel::setPremiumGoldRing,
+                            onToggleHdAudioBoost = viewModel::setPremiumHdAudio,
+                            onToggleStealthPrivacy = viewModel::setPremiumStealthPrivacy,
+                            onOpenThemeStore = { navController.navigate(ChatVibeRoutes.THEME_STORE) },
+                            onShowMessage = viewModel::emitToast
                         )
                     }
 

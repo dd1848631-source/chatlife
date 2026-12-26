@@ -10,6 +10,7 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.random.Random
 
 enum class MusicSourceFilter(val label: String) {
     ALL("All Free"),
@@ -59,6 +60,72 @@ object IndianMusicApi {
         IndianCategory("bhojpuri", "Bhojpuri", "bhojpuri video song"),
         IndianCategory("retro90s", "90s", "90s bollywood video"),
         IndianCategory("bhakti", "Bhakti", "hindi bhajan devotional video")
+    )
+
+    private val reelQueryVariants: Map<String, List<String>> = mapOf(
+        "trending" to listOf(
+            "bollywood music video",
+            "latest hindi video song",
+            "indian viral song video",
+            "new punjabi video song",
+            "arijit singh official video",
+            "shreya ghoshal hindi video",
+            "jubin nautiyal video song",
+            "desi hip hop india video"
+        ),
+        "bollywood" to listOf(
+            "arijit singh video",
+            "bollywood superhit video",
+            "pritam hindi video song",
+            "atif aslam video song",
+            "vishal mishra hindi video"
+        ),
+        "punjabi" to listOf(
+            "diljit dosanjh punjabi video",
+            "karan aujla video song",
+            "sidhu moose wala video",
+            "ap dhillon punjabi video",
+            "shubh punjabi video song"
+        ),
+        "romantic" to listOf(
+            "hindi love song video",
+            "romantic bollywood video",
+            "darshan raval video song",
+            "armaan malik hindi video",
+            "sad romantic hindi video"
+        ),
+        "south" to listOf(
+            "tamil telugu video song",
+            "anirudh ravichander video",
+            "ar rahman tamil video",
+            "telugu mass video song",
+            "malayalam hit video song"
+        ),
+        "party" to listOf(
+            "badshah honey singh video",
+            "bollywood dance party video",
+            "indian dj remix video",
+            "neha kakkar party video",
+            "guru randhawa video song"
+        ),
+        "bhojpuri" to listOf(
+            "bhojpuri video song",
+            "khesari lal yadav video",
+            "pawan singh bhojpuri video",
+            "bhojpuri hit dance video"
+        ),
+        "retro90s" to listOf(
+            "90s bollywood video",
+            "kumar sanu video song",
+            "udit narayan 90s video",
+            "alka yagnik evergreen video"
+        ),
+        "bhakti" to listOf(
+            "hindi bhajan devotional video",
+            "shiv tandav bhajan video",
+            "hanuman chalisa video",
+            "krishna bhajan hindi video"
+        )
     )
 
     private val palettePairs: List<Pair<Long, Long>> = listOf(
@@ -129,13 +196,71 @@ object IndianMusicApi {
 
     suspend fun fetchIndianVideoReels(
         category: IndianCategory,
-        limit: Int = 20
-    ): List<AutoReelsCatalog.AutoReelTemplate> = withContext(Dispatchers.IO) {
-        val encoded = URLEncoder.encode(category.query, "UTF-8")
-        val url = "https://itunes.apple.com/search?country=IN&media=musicVideo&entity=musicVideo&limit=$limit&term=$encoded"
-        val body = httpGet(url) ?: return@withContext emptyList()
-        val json = runCatching { JSONObject(body) }.getOrNull() ?: return@withContext emptyList()
-        val results = json.optJSONArray("results") ?: return@withContext emptyList()
+        limit: Int = 20,
+        sessionSeed: Long = System.currentTimeMillis(),
+        refreshToken: Int = 0,
+        bypassFreshCache: Boolean = false
+    ): List<AutoReelsCatalog.AutoReelTemplate> = coroutineScope {
+        val rng = Random(sessionSeed xor (refreshToken.toLong() * 0x517CC1B727220A95L))
+        val variants = reelQueryVariants[category.id].orEmpty().ifEmpty { listOf(category.query) }
+        val shuffledQueries = variants.shuffled(rng)
+        // Fetch 2 different Indian queries for variety on normal networks, 1 on slow networks
+        val queryCount = if (category.id == "trending" && !NetworkMonitor.isSlowNetwork()) 2 else 1
+        val chosenQueries = shuffledQueries.take(queryCount)
+        val perQueryLimit = if (queryCount == 2) (limit / 2 + 4).coerceAtLeast(10) else limit
+
+        val deferredLists = chosenQueries.mapIndexed { idx, q ->
+            val offset = if (refreshToken == 0 && idx == 0) {
+                rng.nextInt(0, 4) * 4
+            } else {
+                rng.nextInt(0, 6) * 5
+            }
+            async(Dispatchers.IO) {
+                fetchIndianVideoReelsForQuery(
+                    category = category,
+                    query = q,
+                    limit = perQueryLimit,
+                    offset = offset,
+                    bypassFreshCache = bypassFreshCache
+                )
+            }
+        }
+
+        val combined = deferredLists
+            .flatMap { runCatching { it.await() }.getOrDefault(emptyList()) }
+            .distinctBy { it.key }
+            .shuffled(rng)
+
+        // If offset returned empty results (rare niche query), retry once at offset 0
+        val finalResults = if (combined.isEmpty()) {
+            withContext(Dispatchers.IO) {
+                fetchIndianVideoReelsForQuery(
+                    category = category,
+                    query = category.query,
+                    limit = limit,
+                    offset = 0,
+                    bypassFreshCache = false
+                )
+            }.shuffled(rng)
+        } else {
+            combined
+        }
+
+        finalResults
+    }
+
+    private fun fetchIndianVideoReelsForQuery(
+        category: IndianCategory,
+        query: String,
+        limit: Int,
+        offset: Int,
+        bypassFreshCache: Boolean
+    ): List<AutoReelsCatalog.AutoReelTemplate> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val url = "https://itunes.apple.com/search?country=IN&media=musicVideo&entity=musicVideo&limit=$limit&offset=$offset&term=$encoded"
+        val body = httpGet(url, bypassFreshCache = bypassFreshCache) ?: return emptyList()
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
+        val results = json.optJSONArray("results") ?: return emptyList()
 
         val templates = mutableListOf<AutoReelsCatalog.AutoReelTemplate>()
         val dynamicSongs = mutableListOf<ReelSong>()
@@ -215,7 +340,7 @@ object IndianMusicApi {
         if (dynamicSongs.isNotEmpty()) {
             SongCatalog.registerDynamicSongs(dynamicSongs)
         }
-        templates
+        return templates
     }
 
     private fun fetchItunesSongs(query: String, limit: Int): List<ReelSong> {
@@ -313,8 +438,10 @@ object IndianMusicApi {
         return list
     }
 
-    private fun httpGet(urlString: String): String? {
-        ApiResponseCache.getFresh(urlString)?.let { return it }
+    private fun httpGet(urlString: String, bypassFreshCache: Boolean = false): String? {
+        if (!bypassFreshCache) {
+            ApiResponseCache.getFresh(urlString)?.let { return it }
+        }
         if (!NetworkMonitor.isConnected()) {
             return ApiResponseCache.getAny(urlString)
         }

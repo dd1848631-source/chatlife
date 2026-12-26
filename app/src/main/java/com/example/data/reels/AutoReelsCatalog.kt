@@ -222,55 +222,34 @@ object AutoReelsCatalog {
     fun buildBatch(
         batchCount: Int,
         isHindi: Boolean,
-        remoteTemplates: List<AutoReelTemplate> = emptyList()
+        remoteTemplates: List<AutoReelTemplate> = emptyList(),
+        sessionSeed: Long = 0L,
+        watchedReelIds: Set<String> = emptySet()
     ): List<Pair<ReelEntity, AutoReelTemplate>> {
-        val pool = if (remoteTemplates.isNotEmpty()) remoteTemplates else dynamicIndianTemplates.toList().ifEmpty { templates }
-        val safeBatches = batchCount.coerceAtLeast(1)
-        val result = ArrayList<Pair<ReelEntity, AutoReelTemplate>>(safeBatches * pool.size)
-        val now = System.currentTimeMillis()
+        val basePool = if (remoteTemplates.isNotEmpty()) remoteTemplates else dynamicIndianTemplates.toList().ifEmpty { templates }
+        val rng = if (sessionSeed != 0L) kotlin.random.Random(sessionSeed) else null
 
-        if (remoteTemplates.isNotEmpty()) {
-            // Put real live Indian reels first without duplicating aggressively
-            remoteTemplates.forEachIndexed { idx, template ->
-                val stableId = "auto_${template.key}_b0"
-                val entity = ReelEntity(
-                    id = stableId,
-                    authorUserId = "auto_${template.creatorUsername}",
-                    videoPath = template.videoUrl,
-                    caption = if (isHindi) template.captionHi else template.captionEn,
-                    musicLabel = template.musicLabel,
-                    fontStyleId = template.fontStyleId,
-                    createdAtMs = now - ((idx + 1) * 12L * 60L * 1000L)
-                )
-                result.add(entity to template)
+        val orderedPool = if (rng != null) {
+            val (watched, unseen) = basePool.partition { tpl ->
+                "auto_${tpl.key}_b0" in watchedReelIds
             }
-            // Append looped fallback/extra batches for endless swipe
-            if (safeBatches > 1) {
-                for (batch in 1 until safeBatches) {
-                    val offset = (batch * 3) % pool.size
-                    for (idx in pool.indices) {
-                        val template = pool[(idx + offset) % pool.size]
-                        val stableId = "auto_${template.key}_b$batch"
-                        val entity = ReelEntity(
-                            id = stableId,
-                            authorUserId = "auto_${template.creatorUsername}",
-                            videoPath = template.videoUrl,
-                            caption = if (isHindi) template.captionHi else template.captionEn,
-                            musicLabel = template.musicLabel,
-                            fontStyleId = template.fontStyleId,
-                            createdAtMs = now - ((batch * pool.size + idx + 1) * 15L * 60L * 1000L)
-                        )
-                        result.add(entity to template)
-                    }
-                }
-            }
-            return result
+            unseen.shuffled(rng) + watched.shuffled(rng)
+        } else {
+            basePool
         }
 
+        val safeBatches = batchCount.coerceAtLeast(1)
+        val result = ArrayList<Pair<ReelEntity, AutoReelTemplate>>(safeBatches * orderedPool.size)
+        val now = System.currentTimeMillis()
+
         for (batch in 0 until safeBatches) {
-            val offset = (batch * 3) % templates.size
-            for (idx in templates.indices) {
-                val template = templates[(idx + offset) % templates.size]
+            val batchPool = if (batch == 0 || rng == null) {
+                orderedPool
+            } else {
+                val offset = (batch * 3) % orderedPool.size
+                orderedPool.indices.map { i -> orderedPool[(i + offset) % orderedPool.size] }
+            }
+            batchPool.forEachIndexed { idx, template ->
                 val stableId = "auto_${template.key}_b$batch"
                 val entity = ReelEntity(
                     id = stableId,
@@ -279,7 +258,7 @@ object AutoReelsCatalog {
                     caption = if (isHindi) template.captionHi else template.captionEn,
                     musicLabel = template.musicLabel,
                     fontStyleId = template.fontStyleId,
-                    createdAtMs = now - ((batch * templates.size + idx + 1) * 18L * 60L * 1000L)
+                    createdAtMs = now - ((batch * orderedPool.size + idx + 1) * 12L * 60L * 1000L)
                 )
                 result.add(entity to template)
             }

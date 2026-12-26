@@ -59,38 +59,73 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Create temporary debug keystore
+      - name: Restore permanent debug keystore
+        id: restore_keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         shell: bash
         run: |
           set -euo pipefail
-          KEYSTORE_PATH="./debug.keystore"
-          if [[ -f "$KEYSTORE_PATH" ]]; then
-            echo "Temporary debug keystore already exists at ${KEYSTORE_PATH}; keeping existing file."
-            exit 0
-          fi
-
           if [[ -z "${JAVA_HOME:-}" || ! -x "${JAVA_HOME}/bin/keytool" ]]; then
             echo "::error::keytool not found in configured Java 17 installation (JAVA_HOME)."
             exit 1
           fi
 
-          "${JAVA_HOME}/bin/keytool" -genkeypair \
-            -v \
-            -keystore "$KEYSTORE_PATH" \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -dname "CN=Android Debug,O=Android,C=US" \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 >/dev/null
+          python3 - <<'PY'
+          import base64
+          import os
+          import pathlib
 
-          if [[ ! -f "$KEYSTORE_PATH" || ! -s "$KEYSTORE_PATH" ]]; then
-            echo "::error::Failed to create temporary debug keystore at ${KEYSTORE_PATH}."
+          target = pathlib.Path("debug.keystore")
+          secret_b64 = os.environ.get("DEBUG_KEYSTORE_BASE64", "")
+          repo_b64_path = pathlib.Path("debug.keystore.base64")
+          out_path = os.environ.get("GITHUB_OUTPUT")
+
+          if secret_b64.strip():
+              raw = secret_b64
+              source = "GitHub Secret (DEBUG_KEYSTORE_BASE64)"
+          elif repo_b64_path.is_file() and repo_b64_path.stat().st_size > 0:
+              raw = repo_b64_path.read_text(encoding="utf-8")
+              source = "Repository file (debug.keystore.base64)"
+          else:
+              raise SystemExit(
+                  "::error::Permanent keystore not found! Provide DEBUG_KEYSTORE_BASE64 in GitHub Secrets "
+                  "or keep debug.keystore.base64 in the repository root. Refusing to generate a random "
+                  "keystore because that causes Android 'Package signature conflicts' on in-app updates."
+              )
+
+          cleaned = "".join(raw.split())
+          try:
+              data = base64.b64decode(cleaned, validate=True)
+          except Exception as exc:
+              raise SystemExit(f"::error::Failed to base64-decode keystore from {source}: {exc}")
+
+          if not data:
+              raise SystemExit(f"::error::Decoded keystore from {source} is empty.")
+
+          target.write_bytes(data)
+          os.chmod(target, 0o600)
+          print(f"::notice::Restored permanent debug keystore from {source} ({len(data)} bytes).")
+
+          if out_path:
+              with open(out_path, "a", encoding="utf-8") as f:
+                  f.write(f"source={source}\n")
+          PY
+
+          KEYSTORE_INFO="$("${JAVA_HOME}/bin/keytool" -list -v -keystore "./debug.keystore" -storepass android -alias androiddebugkey 2>&1)" || {
+            echo "::error::Restored debug.keystore failed verification with alias 'androiddebugkey' and storepass 'android'."
+            echo "$KEYSTORE_INFO"
+            exit 1
+          }
+
+          CERT_SHA256="$(printf '%s\n' "$KEYSTORE_INFO" | awk '/SHA256:/ {print $2; exit}')"
+          if [[ -z "${CERT_SHA256:-}" ]]; then
+            echo "::error::Could not extract SHA-256 certificate fingerprint from debug.keystore."
             exit 1
           fi
 
-          echo "Temporary debug keystore created successfully."
+          echo "cert_sha256=${CERT_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "::notice::Permanent signing certificate SHA-256: ${CERT_SHA256}"
 
       - name: Configure ZegoCloud secrets
         id: zego_secrets
@@ -182,12 +217,12 @@ jobs:
               print(f"::warning::BuildConfig ZegoCloud check incomplete (id_ok={id_ok}, sign_ok={sign_ok}, id_len={len(app_id)}, sign_len={len(app_sign)}).")
           PY
 
-      - name: Cleanup temporary secrets file
+      - name: Cleanup temporary secrets and keystore files
         if: always()
         shell: bash
         run: |
           set -euo pipefail
-          rm -f .env app/.env
+          rm -f .env app/.env debug.keystore
 
       - name: Verify debug APK
         id: verify_apk
@@ -243,13 +278,18 @@ jobs:
             exit 1
           fi
 
+          APP_VERSION_NAME="$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+          APP_VERSION_CODE="$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n1 | sed -E 's/[^0-9]*([0-9]+).*/\1/' || true)"
+          APP_VERSION_NAME="${APP_VERSION_NAME:-1.0}"
+          APP_VERSION_CODE="${APP_VERSION_CODE:-${GITHUB_RUN_NUMBER}}"
+
           RAW_REPO_NAME="${GITHUB_REPOSITORY#*/}"
           SANITIZED_REPO_NAME="$(printf '%s' "$RAW_REPO_NAME" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9._-]+/-/g; s/^-+//; s/-+$//')"
           if [[ -z "$SANITIZED_REPO_NAME" ]]; then
             SANITIZED_REPO_NAME="android-app"
           fi
 
-          ASSET_NAME="${SANITIZED_REPO_NAME}-debug-build-${GITHUB_RUN_NUMBER}.apk"
+          ASSET_NAME="${SANITIZED_REPO_NAME}-v${APP_VERSION_NAME}-build-${GITHUB_RUN_NUMBER}.apk"
           TEMP_DIR="$(mktemp -d)"
           ASSET_PATH="${TEMP_DIR}/${ASSET_NAME}"
 
@@ -260,17 +300,21 @@ jobs:
             exit 1
           fi
 
+          echo "app_version_name=${APP_VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "app_version_code=${APP_VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "asset_name=${ASSET_NAME}" >> "$GITHUB_OUTPUT"
           echo "asset_path=${ASSET_PATH}" >> "$GITHUB_OUTPUT"
-          echo "Prepared release asset: ${ASSET_NAME}"
+          echo "Prepared release asset: ${ASSET_NAME} (v${APP_VERSION_NAME}, code ${APP_VERSION_CODE})"
 
       - name: Publish APK to GitHub Releases
         id: publish_release
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           ASSET_PATH: ${{ steps.prepare_asset.outputs.asset_path }}
           ASSET_NAME: ${{ steps.prepare_asset.outputs.asset_name }}
+          APP_VERSION_NAME: ${{ steps.prepare_asset.outputs.app_version_name }}
+          APP_VERSION_CODE: ${{ steps.prepare_asset.outputs.app_version_code }}
+          CERT_SHA256: ${{ steps.restore_keystore.outputs.cert_sha256 }}
         shell: bash
         run: |
           set -euo pipefail
@@ -285,30 +329,48 @@ jobs:
             exit 1
           fi
 
-          RELEASE_TAG="debug-apk-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          RELEASE_TITLE="Debug APK Build #${GITHUB_RUN_NUMBER}"
+          if [[ -n "${APP_VERSION_NAME:-}" ]]; then
+            RELEASE_TAG="v${APP_VERSION_NAME}"
+            RELEASE_TITLE="v${APP_VERSION_NAME} (Build #${GITHUB_RUN_NUMBER})"
+          else
+            RELEASE_TAG="debug-apk-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+            RELEASE_TITLE="Debug APK Build #${GITHUB_RUN_NUMBER}"
+          fi
 
           echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           echo "release_title=${RELEASE_TITLE}" >> "$GITHUB_OUTPUT"
 
           NOTES_FILE="$(mktemp)"
           cat <<EOF > "$NOTES_FILE"
-          This is an automatically generated debug APK built by GitHub Actions.
+          Latest automatically published APK build from GitHub Actions.
 
+          - **Version:** ${APP_VERSION_NAME:-unknown} (versionCode ${APP_VERSION_CODE:-unknown})
           - **Workflow run number:** ${GITHUB_RUN_NUMBER}
           - **Workflow run attempt:** ${GITHUB_RUN_ATTEMPT}
           - **Source commit SHA:** ${GITHUB_SHA}
-          - **Purpose:** Intended for testing only (not a Play Store production release).
-          - **Signing:** Signed only with a temporary debug keystore.
+          - **Signing:** Signed with the permanent debug keystore (SHA-256: \`${CERT_SHA256:-unknown}\`).
 
           Download the \`.apk\` file from the **Assets** section below.
           EOF
 
-          gh release create "$RELEASE_TAG" "$ASSET_PATH" \
-            --title "$RELEASE_TITLE" \
-            --target "$GITHUB_SHA" \
-            --notes-file "$NOTES_FILE" \
-            --latest
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release ${RELEASE_TAG} already exists; uploading latest APK asset and marking as Latest."
+            gh release upload "$RELEASE_TAG" "$ASSET_PATH" --clobber
+            gh release edit "$RELEASE_TAG" \
+              --title "$RELEASE_TITLE" \
+              --notes-file "$NOTES_FILE" \
+              --target "$GITHUB_SHA" \
+              --draft=false \
+              --prerelease=false \
+              --latest
+          else
+            echo "Creating new Latest release ${RELEASE_TAG}."
+            gh release create "$RELEASE_TAG" "$ASSET_PATH" \
+              --title "$RELEASE_TITLE" \
+              --target "$GITHUB_SHA" \
+              --notes-file "$NOTES_FILE" \
+              --latest
+          fi
 
       - name: Report APK download result
         if: always()
@@ -320,12 +382,19 @@ jobs:
           RELEASE_TITLE: ${{ steps.publish_release.outputs.release_title }}
           ASSET_NAME: ${{ steps.prepare_asset.outputs.asset_name }}
           ZEGO_CONFIGURED: ${{ steps.zego_secrets.outputs.configured }}
+          KEYSTORE_SOURCE: ${{ steps.restore_keystore.outputs.source }}
+          CERT_SHA256: ${{ steps.restore_keystore.outputs.cert_sha256 }}
         shell: bash
         run: |
           set -euo pipefail
           {
             echo "## Debug APK Build Summary"
             echo ""
+            if [[ -n "${CERT_SHA256:-}" ]]; then
+              echo "- **Signing Key:** Permanent keystore from ${KEYSTORE_SOURCE:-unknown} (\`SHA-256: ${CERT_SHA256}\`)"
+            else
+              echo "- **Signing Key:** Missing/unverified"
+            fi
             if [[ "${ZEGO_CONFIGURED:-false}" == "true" ]]; then
               echo "- **ZegoCloud Calling Credentials:** Injected from GitHub Secrets"
             else

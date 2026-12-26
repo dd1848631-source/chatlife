@@ -16,6 +16,8 @@ import com.example.data.model.MessageType
 import com.example.data.model.MessageUiItem
 import com.example.data.model.NotificationSettings
 import com.example.data.model.PostUiItem
+import com.example.data.model.PremiumPlan
+import com.example.data.model.PremiumSettings
 import com.example.data.model.PrivacySettings
 import com.example.data.model.PublicUserProfile
 import com.example.data.model.ReelCommentUiItem
@@ -31,6 +33,7 @@ import com.example.data.reels.SongCatalog
 import com.example.data.reels.SongClipSelection
 import com.example.data.repository.ChatRepository
 import com.example.data.security.PasswordHasher
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -135,6 +138,14 @@ class ChatVibeViewModel(application: Application) : AndroidViewModel(application
     private val _songClips = MutableStateFlow<Map<String, SongClipSelection>>(emptyMap())
     val songClips: StateFlow<Map<String, SongClipSelection>> = _songClips.asStateFlow()
 
+    private val _reelSessionSeed = MutableStateFlow(System.currentTimeMillis() xor kotlin.random.Random.nextLong())
+    private val _feedSessionSeed = MutableStateFlow(System.currentTimeMillis() xor kotlin.random.Random.nextLong())
+    private val _reelRefreshToken = MutableStateFlow(0)
+    private val _watchedReelIdsSnapshot = MutableStateFlow<Set<String>>(emptySet())
+
+    val premiumSettings: StateFlow<PremiumSettings> = prefsRepo.premiumSettings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), PremiumSettings())
+
     private var nextCategoryIdx = 1
     private var indianReelsJob: Job? = null
     private var indianSongsJob: Job? = null
@@ -146,8 +157,22 @@ class ChatVibeViewModel(application: Application) : AndroidViewModel(application
             val savedClips = prefsRepo.songClipsJson.firstOrNull()
             _songClips.value = SongCatalog.deserializeClipsMap(savedClips)
         }
-        // Auto-load real Indian reels & full-length free Indian songs on startup
-        fetchIndianReelsForCategory(IndianMusicApi.reelCategories.first(), replace = true)
+        viewModelScope.launch {
+            val uid = prefsRepo.currentUserId.firstOrNull().orEmpty()
+            if (uid.isNotBlank()) {
+                val history = runCatching { chatRepo.observeWatchHistory(uid).firstOrNull().orEmpty() }
+                    .getOrDefault(emptyList())
+                _watchedReelIdsSnapshot.value = history
+                    .filter { it.itemType == com.example.data.model.WatchHistoryType.REEL.name }
+                    .mapTo(mutableSetOf()) { it.itemId }
+            }
+        }
+        // Auto-load fresh, varied Indian reels & full-length free Indian songs on startup
+        fetchIndianReelsForCategory(
+            category = IndianMusicApi.reelCategories.first(),
+            replace = true,
+            bypassFreshCache = true
+        )
         loadIndianSongs(
             query = IndianMusicApi.songCategories.first().query,
             source = MusicSourceFilter.FULL_TRACKS
@@ -158,38 +183,84 @@ class ChatVibeViewModel(application: Application) : AndroidViewModel(application
         currentUserId,
         _autoReelBatches,
         appLanguage,
-        _indianReelTemplates
-    ) { uid, batches, lang, remote ->
-        Quad(uid, batches, lang == AppLanguage.HI, remote)
-    }.flatMapLatest { (uid, batches, isHindi, remote) ->
-        chatRepo.observeReels(uid.orEmpty(), autoBatchCount = batches, isHindi = isHindi, remoteTemplates = remote)
+        _indianReelTemplates,
+        combine(_reelSessionSeed, _watchedReelIdsSnapshot) { s, w -> s to w }
+    ) { uid, batches, lang, remote, seedPair ->
+        Quad(uid, batches, lang == AppLanguage.HI, Triple(remote, seedPair.first, seedPair.second))
+    }.flatMapLatest { (uid, batches, isHindi, reelPack) ->
+        chatRepo.observeReels(
+            currentUserId = uid.orEmpty(),
+            autoBatchCount = batches,
+            isHindi = isHindi,
+            remoteTemplates = reelPack.first,
+            sessionSeed = reelPack.second,
+            watchedReelIds = reelPack.third
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     fun selectReelCategory(category: IndianCategory) {
         if (_selectedReelCategory.value.id == category.id && _indianReelTemplates.value.isNotEmpty()) return
         _selectedReelCategory.value = category
         _autoReelBatches.value = 1
-        fetchIndianReelsForCategory(category, replace = true)
+        _reelSessionSeed.value = System.currentTimeMillis() xor kotlin.random.Random.nextLong()
+        fetchIndianReelsForCategory(category, replace = true, bypassFreshCache = false)
+    }
+
+    fun refreshReels() {
+        _reelSessionSeed.value = System.currentTimeMillis() xor kotlin.random.Random.nextLong()
+        _reelRefreshToken.value += 1
+        _autoReelBatches.value = 1
+        nextCategoryIdx = 1
+        viewModelScope.launch {
+            val uid = currentUserId.value.orEmpty()
+            if (uid.isNotBlank()) {
+                val history = runCatching { chatRepo.observeWatchHistory(uid).firstOrNull().orEmpty() }
+                    .getOrDefault(emptyList())
+                val ids = history
+                    .filter { it.itemType == com.example.data.model.WatchHistoryType.REEL.name }
+                    .mapTo(mutableSetOf()) { it.itemId }
+                // Rotate cleanly once user has watched almost everything
+                _watchedReelIdsSnapshot.value = if (ids.size >= _indianReelTemplates.value.size && ids.isNotEmpty()) {
+                    emptySet()
+                } else {
+                    ids
+                }
+            }
+        }
+        fetchIndianReelsForCategory(_selectedReelCategory.value, replace = true, bypassFreshCache = true)
+        _toastMessage.tryEmit("Naye Indian reels load ho rahe hain...")
     }
 
     fun loadMoreReels() {
         val categories = IndianMusicApi.reelCategories
         if (nextCategoryIdx < categories.size && _selectedReelCategory.value.id == "trending") {
             val nextCat = categories[nextCategoryIdx++]
-            fetchIndianReelsForCategory(nextCat, replace = false)
+            fetchIndianReelsForCategory(nextCat, replace = false, bypassFreshCache = false)
         } else {
             _autoReelBatches.value = (_autoReelBatches.value + 1).coerceAtMost(50)
         }
     }
 
-    private fun fetchIndianReelsForCategory(category: IndianCategory, replace: Boolean) {
+    private fun fetchIndianReelsForCategory(
+        category: IndianCategory,
+        replace: Boolean,
+        bypassFreshCache: Boolean = false
+    ) {
         if (replace) {
             indianReelsJob?.cancel()
         }
+        val seed = _reelSessionSeed.value
+        val refreshTok = _reelRefreshToken.value
         val launched = viewModelScope.launch {
             _isLoadingIndianReels.value = true
             val fetched = try {
-                IndianMusicApi.fetchIndianVideoReels(category, limit = 18)
+                IndianMusicApi.fetchIndianVideoReels(
+                    category = category,
+                    limit = 20,
+                    sessionSeed = seed,
+                    refreshToken = refreshTok,
+                    bypassFreshCache = bypassFreshCache
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -290,16 +361,24 @@ class ChatVibeViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsRepo.setReelAutoScroll(enabled) }
     }
 
-    val posts: StateFlow<List<PostUiItem>> = combine(currentUserId, appLanguage) { uid, lang ->
-        uid to (lang == AppLanguage.HI)
-    }.flatMapLatest { (uid, isHindi) ->
-        if (uid.isNullOrBlank()) flowOf(emptyList()) else chatRepo.observePosts(uid, isHindi)
+    val posts: StateFlow<List<PostUiItem>> = combine(
+        currentUserId,
+        appLanguage,
+        _feedSessionSeed
+    ) { uid, lang, seed ->
+        Triple(uid, lang == AppLanguage.HI, seed)
+    }.flatMapLatest { (uid, isHindi, seed) ->
+        if (uid.isNullOrBlank()) flowOf(emptyList()) else chatRepo.observePosts(uid, isHindi, seed)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val stories: StateFlow<List<StoryUiItem>> = combine(currentUserId, appLanguage) { uid, lang ->
-        uid to (lang == AppLanguage.HI)
-    }.flatMapLatest { (uid, isHindi) ->
-        if (uid.isNullOrBlank()) flowOf(emptyList()) else chatRepo.observeStories(uid, isHindi)
+    val stories: StateFlow<List<StoryUiItem>> = combine(
+        currentUserId,
+        appLanguage,
+        _feedSessionSeed
+    ) { uid, lang, seed ->
+        Triple(uid, lang == AppLanguage.HI, seed)
+    }.flatMapLatest { (uid, isHindi, seed) ->
+        if (uid.isNullOrBlank()) flowOf(emptyList()) else chatRepo.observeStories(uid, isHindi, seed)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val savedPostIds: StateFlow<Set<String>> = prefsRepo.savedPostIds
@@ -853,6 +932,14 @@ class ChatVibeViewModel(application: Application) : AndroidViewModel(application
     val lastSkippedUpdateTag: StateFlow<String?> = prefsRepo.lastSkippedUpdateTag
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
+    suspend fun getUpdateLaunchConfig(): Triple<String, Boolean, String?> {
+        val repo = prefsRepo.githubUpdateRepo.first()
+            .ifBlank { com.example.update.AppUpdateConfig.DEFAULT_GITHUB_REPO }
+        val enabled = prefsRepo.autoCheckUpdates.first()
+        val lastSkipped = prefsRepo.lastSkippedUpdateTag.first()
+        return Triple(repo, enabled, lastSkipped)
+    }
+
     fun setGithubUpdateRepo(repo: String) {
         viewModelScope.launch {
             prefsRepo.setGithubUpdateRepo(repo)
@@ -873,6 +960,78 @@ class ChatVibeViewModel(application: Application) : AndroidViewModel(application
 
     fun showToast(message: String) {
         _toastMessage.tryEmit(message)
+    }
+
+    fun activatePremiumPlan(plan: PremiumPlan) {
+        viewModelScope.launch {
+            val expires = System.currentTimeMillis() + (plan.durationDays * 24L * 60L * 60L * 1000L)
+            prefsRepo.activatePremium(plan.id, expires)
+            prefsRepo.setPremiumGoldBadge(true)
+            prefsRepo.setPremiumGoldRing(plan.includesGoldRing)
+            prefsRepo.setPremiumHdAudio(plan.includesHdAudio)
+            if (plan.includesStealthPrivacy) {
+                prefsRepo.setPremiumStealthPrivacy(true)
+            }
+            _toastMessage.tryEmit("🎉 ${plan.title} Premium (₹${plan.priceRupees}${plan.periodLabel}) preview activated!")
+        }
+    }
+
+    fun cancelPremiumPreview() {
+        viewModelScope.launch {
+            prefsRepo.disablePremium()
+            _toastMessage.tryEmit("Premium preview disabled.")
+        }
+    }
+
+    fun setCustomBrandIcon(uri: Uri) {
+        viewModelScope.launch {
+            val copiedPath = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val dir = java.io.File(getApplication<Application>().filesDir, "brand_icon").apply { mkdirs() }
+                    val target = java.io.File(dir, "chatvibe_custom_icon_${System.currentTimeMillis()}.jpg")
+                    dir.listFiles()?.forEach { old -> if (old.isFile) runCatching { old.delete() } }
+                    getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    target.takeIf { it.exists() && it.length() > 0L }?.absolutePath
+                }.getOrNull()
+            }
+            if (copiedPath != null) {
+                prefsRepo.setCustomBrandIconPath(copiedPath)
+                _toastMessage.tryEmit("✨ ChatVibe ke samne aapka custom photo lag gaya!")
+            } else {
+                _toastMessage.tryEmit("Photo load nahi ho paya, doosra photo try karein.")
+            }
+        }
+    }
+
+    fun resetCustomBrandIcon() {
+        viewModelScope.launch {
+            prefsRepo.setCustomBrandIconPath(null)
+            _toastMessage.tryEmit("Default ChatVibe icon restore ho gaya.")
+        }
+    }
+
+    fun setPremiumGoldBadge(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setPremiumGoldBadge(enabled) }
+    }
+
+    fun setPremiumGoldRing(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setPremiumGoldRing(enabled) }
+    }
+
+    fun setPremiumHdAudio(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setPremiumHdAudio(enabled) }
+    }
+
+    fun setPremiumStealthPrivacy(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setPremiumStealthPrivacy(enabled)
+            _toastMessage.tryEmit(
+                if (enabled) "Stealth Privacy ON: Online, Last Seen & Blue Tick hidden"
+                else "Stealth Privacy OFF"
+            )
+        }
     }
 
     val archivedStories: StateFlow<List<StoryUiItem>> = currentUserId

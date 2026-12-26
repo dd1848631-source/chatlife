@@ -3,11 +3,11 @@ package com.example.update
 /**
  * GitHub repository configuration for in-app update checks.
  *
- * Leave [DEFAULT_GITHUB_REPO] blank until the real `owner/repo` is known, or configure it
+ * Defaults to [DEFAULT_GITHUB_REPO] (`dd1848631-source/chatlife`), and can also be overridden
  * at runtime from Settings → App Updates. Accepts `owner/repo` or a full GitHub URL.
  */
 object AppUpdateConfig {
-    const val DEFAULT_GITHUB_REPO: String = ""
+    const val DEFAULT_GITHUB_REPO: String = "dd1848631-source/chatlife"
     const val GITHUB_API_BASE: String = "https://api.github.com/repos"
     const val USER_AGENT: String = "ChatVibe-Android-Updater"
 }

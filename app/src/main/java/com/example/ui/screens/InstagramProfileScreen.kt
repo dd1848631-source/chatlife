@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -89,11 +90,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.model.PostUiItem
+import com.example.data.model.PremiumSettings
 import com.example.data.model.PublicUserProfile
 import com.example.data.model.ReelUiItem
 import com.example.data.reels.ReelSong
 import com.example.data.reels.SongCatalog
 import com.example.data.reels.SongClipSelection
+import com.example.ui.components.PremiumGoldBadge
+import com.example.ui.components.PremiumGoldBrush
 import com.example.ui.components.SongPlayerState
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.rememberSongPlayerState
@@ -137,7 +141,9 @@ fun ProfileScreenContent(
     onOpenFontStore: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenPrivacy: () -> Unit,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    premium: PremiumSettings = PremiumSettings(),
+    onOpenPremium: () -> Unit = {}
 ) {
     val strings = LocalStrings.current
     val context = LocalContext.current
@@ -197,6 +203,17 @@ fun ProfileScreenContent(
                     Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = strings.switchAccount)
                 }
                 Spacer(Modifier.weight(1f))
+                IconButton(
+                    onClick = onOpenPremium,
+                    modifier = Modifier.size(48.dp).testTag("profile_premium_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WorkspacePremium,
+                        contentDescription = "ChatVibe Premium",
+                        tint = Color(0xFFFFB300),
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
                 Box {
                     IconButton(
                         onClick = { showCreateMenu = true },
@@ -256,10 +273,14 @@ fun ProfileScreenContent(
                                 .size(92.dp)
                                 .clip(CircleShape)
                                 .border(
-                                    width = 3.dp,
-                                    brush = Brush.linearGradient(
-                                        listOf(Color(0xFF833AB4), Color(0xFFFD1D1D), Color(0xFFFCAF45))
-                                    ),
+                                    width = if (premium.isActive && premium.showGoldRing) 3.5.dp else 3.dp,
+                                    brush = if (premium.isActive && premium.showGoldRing) {
+                                        PremiumGoldBrush
+                                    } else {
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFF833AB4), Color(0xFFFD1D1D), Color(0xFFFCAF45))
+                                        )
+                                    },
                                     shape = CircleShape
                                 )
                                 .padding(4.dp)
@@ -302,11 +323,19 @@ fun ProfileScreenContent(
 
                 // Name, bio & website
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = user?.displayName ?: "Guest",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = user?.displayName ?: "Guest",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (premium.isActive && premium.showGoldBadge) {
+                            PremiumGoldBadge(size = 18.dp)
+                        }
+                    }
                     if (!user?.bio.isNullOrBlank()) {
                         Text(
                             text = user!!.bio,
