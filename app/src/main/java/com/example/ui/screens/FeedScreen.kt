@@ -89,6 +89,8 @@ import com.example.data.model.StoryUiItem
 import com.example.data.reels.ReelSong
 import com.example.data.reels.SongCatalog
 import com.example.ui.components.ChatVibeBrandLogo
+import com.example.ui.components.PremiumGoldBadge
+import com.example.ui.components.PremiumGoldBrush
 import com.example.ui.components.UserAvatar
 import com.example.ui.i18n.LocalStrings
 import kotlinx.coroutines.delay
@@ -256,6 +258,7 @@ fun FeedScreen(
                             hasUnseen = myStories.any { it.story.id !in seenStoryIds },
                             hasStories = myStories.isNotEmpty(),
                             isAddTile = true,
+                            useGoldRing = premium.isActive && premium.showGoldRing,
                             onClick = {
                                 if (myStories.isNotEmpty()) {
                                     viewerStories = myStories
@@ -333,6 +336,7 @@ fun FeedScreen(
                         item = postItem,
                         isSaved = postItem.post.id in savedPostIds,
                         isFollowing = postItem.authorUsername in followedCreators,
+                        showMyGoldBadge = postItem.isMine && premium.isActive && premium.showGoldBadge,
                         onOpenCreator = { activeCreator = postItem.authorName to postItem.authorUsername },
                         onToggleFollow = { onToggleFollowCreator(postItem.authorUsername) },
                         onToggleLike = { onTogglePostLike(postItem.post.id) },
@@ -482,10 +486,16 @@ private fun StoryAvatarItem(
     hasUnseen: Boolean,
     hasStories: Boolean,
     isAddTile: Boolean,
+    useGoldRing: Boolean = false,
     onClick: () -> Unit,
     onAddClick: () -> Unit
 ) {
     val ringModifier = when {
+        useGoldRing -> Modifier.border(
+            width = 3.dp,
+            brush = PremiumGoldBrush,
+            shape = CircleShape
+        )
         hasUnseen -> Modifier.border(
             width = 2.8.dp,
             brush = Brush.linearGradient(
@@ -556,6 +566,7 @@ private fun InstagramFeedPostCard(
     item: PostUiItem,
     isSaved: Boolean,
     isFollowing: Boolean,
+    showMyGoldBadge: Boolean = false,
     onOpenCreator: () -> Unit,
     onToggleFollow: () -> Unit,
     onToggleLike: () -> Unit,
@@ -605,7 +616,9 @@ private fun InstagramFeedPostCard(
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(item.authorUsername, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        if (item.isAuto) {
+                        if (showMyGoldBadge) {
+                            PremiumGoldBadge(size = 15.dp)
+                        } else if (item.isAuto) {
                             Icon(Icons.Rounded.Verified, contentDescription = null, tint = Color(0xFF3897F0), modifier = Modifier.size(14.dp))
                         }
                     }
