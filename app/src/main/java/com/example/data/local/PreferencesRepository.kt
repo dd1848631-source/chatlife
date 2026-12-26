@@ -70,6 +70,7 @@ class PreferencesRepository(private val context: Context) {
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val LAST_SKIPPED_UPDATE_TAG = stringPreferencesKey("last_skipped_update_tag")
         val SAVED_DYNAMIC_SONGS_JSON = stringPreferencesKey("saved_dynamic_songs_json")
+        val SONG_CLIPS_JSON = stringPreferencesKey("song_clips_json")
     }
 
     val currentUserId: Flow<String?> = context.chatVibeDataStore.data.map { it[Keys.CURRENT_USER_ID] }
@@ -170,6 +171,14 @@ class PreferencesRepository(private val context: Context) {
 
     val savedDynamicSongsJson: Flow<String?> = context.chatVibeDataStore.data.map { prefs ->
         prefs[Keys.SAVED_DYNAMIC_SONGS_JSON]
+    }
+
+    val songClipsJson: Flow<String?> = context.chatVibeDataStore.data.map { prefs ->
+        prefs[Keys.SONG_CLIPS_JSON]
+    }
+
+    suspend fun setSongClipsJson(json: String) {
+        context.chatVibeDataStore.edit { it[Keys.SONG_CLIPS_JSON] = json }
     }
 
     suspend fun setCurrentUserId(userId: String?) {

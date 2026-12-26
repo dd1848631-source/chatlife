@@ -28,6 +28,7 @@ import com.example.data.reels.IndianMusicApi
 import com.example.data.reels.MusicSourceFilter
 import com.example.data.reels.ReelSong
 import com.example.data.reels.SongCatalog
+import com.example.data.reels.SongClipSelection
 import com.example.data.repository.ChatRepository
 import com.example.data.security.PasswordHasher
 import kotlinx.coroutines.flow.firstOrNull
@@ -125,11 +126,14 @@ class ChatVibeViewModel(application: Application) : AndroidViewModel(application
     private val _selectedSongCategory = MutableStateFlow(IndianMusicApi.songCategories.first())
     val selectedSongCategory: StateFlow<IndianCategory> = _selectedSongCategory.asStateFlow()
 
-    private val _selectedSongSource = MutableStateFlow(MusicSourceFilter.ALL)
+    private val _selectedSongSource = MutableStateFlow(MusicSourceFilter.FULL_TRACKS)
     val selectedSongSource: StateFlow<MusicSourceFilter> = _selectedSongSource.asStateFlow()
 
     private val _songSearchQuery = MutableStateFlow("")
     val songSearchQuery: StateFlow<String> = _songSearchQuery.asStateFlow()
+
+    private val _songClips = MutableStateFlow<Map<String, SongClipSelection>>(emptyMap())
+    val songClips: StateFlow<Map<String, SongClipSelection>> = _songClips.asStateFlow()
 
     private var nextCategoryIdx = 1
     private var indianReelsJob: Job? = null
@@ -139,12 +143,14 @@ class ChatVibeViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val savedJson = prefsRepo.savedDynamicSongsJson.firstOrNull()
             SongCatalog.restoreFromJson(savedJson)
+            val savedClips = prefsRepo.songClipsJson.firstOrNull()
+            _songClips.value = SongCatalog.deserializeClipsMap(savedClips)
         }
-        // Auto-load real Indian reels & trending free Indian songs on startup
+        // Auto-load real Indian reels & full-length free Indian songs on startup
         fetchIndianReelsForCategory(IndianMusicApi.reelCategories.first(), replace = true)
         loadIndianSongs(
             query = IndianMusicApi.songCategories.first().query,
-            source = MusicSourceFilter.ALL
+            source = MusicSourceFilter.FULL_TRACKS
         )
     }
 
@@ -354,12 +360,30 @@ class ChatVibeViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun setProfileSong(songId: String?, songTitle: String? = null) {
+    fun saveSongClip(clip: SongClipSelection, songTitle: String? = null) {
+        val baseId = SongCatalog.baseSongId(clip.songId) ?: return
+        val normalized = clip.copy(songId = baseId)
+        val updated = _songClips.value.toMutableMap().apply { put(baseId, normalized) }
+        _songClips.value = updated
         viewModelScope.launch {
-            prefsRepo.setProfileSongId(songId)
-            persistSavedDynamicSongs(extraId = songId)
+            prefsRepo.setSongClipsJson(SongCatalog.serializeClipsMap(updated))
+            persistSavedDynamicSongs(extraId = baseId)
+            val msg = if (!songTitle.isNullOrBlank()) {
+                "Clip saved: $songTitle (${normalized.formatRange()})"
+            } else {
+                "Clip saved: ${normalized.formatRange()}"
+            }
+            _toastMessage.tryEmit(msg)
+        }
+    }
+
+    fun setProfileSong(songId: String?, songTitle: String? = null) {
+        val cleanId = SongCatalog.baseSongId(songId)
+        viewModelScope.launch {
+            prefsRepo.setProfileSongId(cleanId)
+            persistSavedDynamicSongs(extraId = cleanId)
             _toastMessage.tryEmit(
-                if (songId.isNullOrBlank()) "Profile song removed"
+                if (cleanId.isNullOrBlank()) "Profile song removed"
                 else "Profile song set: ${songTitle.orEmpty()}"
             )
         }
@@ -368,6 +392,7 @@ class ChatVibeViewModel(application: Application) : AndroidViewModel(application
     private suspend fun persistSavedDynamicSongs(extraId: String? = null) {
         val ids = savedSongIds.value.toMutableSet().apply {
             profileSongId.value?.let { add(it) }
+            addAll(_songClips.value.keys)
             if (!extraId.isNullOrBlank()) add(extraId)
         }
         val toSave = ids.mapNotNull { id -> SongCatalog.byId(id) }.filterNot { idSong ->

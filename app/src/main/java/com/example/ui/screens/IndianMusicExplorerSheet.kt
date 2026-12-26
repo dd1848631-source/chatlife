@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -65,6 +66,8 @@ import com.example.data.reels.IndianCategory
 import com.example.data.reels.IndianMusicApi
 import com.example.data.reels.MusicSourceFilter
 import com.example.data.reels.ReelSong
+import com.example.data.reels.SongClipSelection
+import com.example.ui.components.MusicClipTrimmerSheet
 import com.example.ui.components.formatSongTime
 import com.example.ui.components.rememberSongPlayerState
 
@@ -83,6 +86,8 @@ fun IndianMusicExplorerSheet(
     searchQuery: String,
     savedSongIds: Set<String>,
     profileSongId: String?,
+    songClips: Map<String, SongClipSelection> = emptyMap(),
+    onSaveSongClip: (SongClipSelection, String) -> Unit = { _, _ -> },
     onSelectCategory: (IndianCategory) -> Unit,
     onSelectSource: (MusicSourceFilter) -> Unit,
     onSearch: (String) -> Unit,
@@ -95,6 +100,7 @@ fun IndianMusicExplorerSheet(
     val playerState = rememberSongPlayerState()
     val keyboard = LocalSoftwareKeyboardController.current
     var queryDraft by remember(searchQuery) { mutableStateOf(searchQuery) }
+    var trimTargetSong by remember { mutableStateOf<ReelSong?>(null) }
 
     val activeSong = remember(playerState.activeSongId, songs) {
         songs.firstOrNull { it.id == playerState.activeSongId }
@@ -235,6 +241,7 @@ fun IndianMusicExplorerSheet(
                             val isBuffering = isActive && playerState.isBuffering
                             val isSaved = song.id in savedSongIds
                             val isAnthem = song.id == profileSongId
+                            val savedClip = songClips[song.id]
 
                             IndianSongRowCard(
                                 song = song,
@@ -243,7 +250,18 @@ fun IndianMusicExplorerSheet(
                                 isActive = isActive,
                                 isSaved = isSaved,
                                 isProfileSong = isAnthem,
-                                onPlayToggle = { playerState.playOrToggle(song) },
+                                clipSelection = savedClip,
+                                onPlayToggle = {
+                                    if (savedClip != null) {
+                                        playerState.playClip(song, savedClip.safeStartMs, savedClip.safeDurationSec, loopClip = true)
+                                    } else {
+                                        playerState.playOrToggle(song)
+                                    }
+                                },
+                                onOpenTrimmer = {
+                                    playerState.stop()
+                                    trimTargetSong = song
+                                },
                                 onToggleSave = { onToggleSaveSong(song) },
                                 onSetProfileSong = { onSetProfileSong(song) },
                                 onUseOnReel = onUseOnReel?.let { cb -> { playerState.stop(); cb(song) } }
@@ -292,6 +310,19 @@ fun IndianMusicExplorerSheet(
                                 )
                             }
                             IconButton(
+                                onClick = {
+                                    playerState.stop()
+                                    trimTargetSong = activeSong
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.ContentCut,
+                                    contentDescription = "Cut 15-45s clip",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            IconButton(
                                 onClick = { playerState.playOrToggle(activeSong) },
                                 modifier = Modifier.size(48.dp)
                             ) {
@@ -332,6 +363,19 @@ fun IndianMusicExplorerSheet(
             }
         }
     }
+
+    trimTargetSong?.let { target ->
+        MusicClipTrimmerSheet(
+            song = target,
+            initialClip = songClips[target.id],
+            confirmLabel = "Save Selected Line",
+            onApplyClip = { clip ->
+                onSaveSongClip(clip, target.title)
+                trimTargetSong = null
+            },
+            onDismiss = { trimTargetSong = null }
+        )
+    }
 }
 
 @Composable
@@ -342,7 +386,9 @@ private fun IndianSongRowCard(
     isActive: Boolean,
     isSaved: Boolean,
     isProfileSong: Boolean,
+    clipSelection: SongClipSelection? = null,
     onPlayToggle: () -> Unit,
+    onOpenTrimmer: () -> Unit,
     onToggleSave: () -> Unit,
     onSetProfileSong: () -> Unit,
     onUseOnReel: (() -> Unit)?
@@ -414,15 +460,23 @@ private fun IndianSongRowCard(
                             )
                         }
                         Text(
-                            text = song.mood,
+                            text = clipSelection?.let { "✂ ${it.formatRange()}" } ?: song.mood,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (clipSelection != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (clipSelection != null) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
+                IconButton(onClick = onOpenTrimmer, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCut,
+                        contentDescription = "Cut 15-45s line",
+                        tint = if (clipSelection != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 IconButton(onClick = onSetProfileSong, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Star,

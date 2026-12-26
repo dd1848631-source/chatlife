@@ -70,17 +70,24 @@ class ZegoCallManager(private val application: Application) {
     val state: StateFlow<CallUiState> = _state.asStateFlow()
 
     private val rawAppId: String
-        get() = runCatching { BuildConfig.ZEGOCLOUD_APP_ID }.getOrDefault("").trim()
+        get() = runCatching { BuildConfig.ZEGOCLOUD_APP_ID }
+            .getOrDefault("")
+            .trim()
+            .trim('"', '\'')
 
     private val rawAppSign: String
-        get() = runCatching { BuildConfig.ZEGOCLOUD_APP_SIGN }.getOrDefault("").trim()
+        get() = runCatching { BuildConfig.ZEGOCLOUD_APP_SIGN }
+            .getOrDefault("")
+            .trim()
+            .trim('"', '\'')
 
     val isConfigured: Boolean
         get() {
             val id = rawAppId.toLongOrNull() ?: 0L
             return id > 0L &&
                 rawAppSign.isNotBlank() &&
-                !rawAppSign.startsWith("YOUR_") &&
+                !rawAppSign.startsWith("YOUR_", ignoreCase = true) &&
+                !rawAppSign.equals("Free", ignoreCase = true) &&
                 rawAppSign.length >= 16
         }
 

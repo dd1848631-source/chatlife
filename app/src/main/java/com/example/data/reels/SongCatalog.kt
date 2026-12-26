@@ -26,9 +26,100 @@ data class ReelSong(
 ) {
     val label: String get() = "$title • $artist"
     val isFullTrack: Boolean get() = sourceLabel.contains("Full", ignoreCase = true) || sourceLabel.contains("Free Audio", ignoreCase = true)
+    val approxDurationMs: Int get() = parseDurationLabelToMs(durationLabel)
+}
+
+/**
+ * User-selected segment (15s / 20s / 30s / 45s) anywhere inside a full track.
+ */
+data class SongClipSelection(
+    val songId: String,
+    val startMs: Int = 0,
+    val durationSec: Int = 30
+) {
+    val safeDurationSec: Int get() = durationSec.coerceIn(5, 60)
+    val safeStartMs: Int get() = startMs.coerceAtLeast(0)
+    val endMs: Int get() = safeStartMs + safeDurationSec * 1000
+    fun formatRange(): String = "${formatMsCompact(safeStartMs)}–${formatMsCompact(endMs)} (${safeDurationSec}s)"
+}
+
+private fun formatMsCompact(ms: Int): String {
+    val totalSec = (ms / 1000).coerceAtLeast(0)
+    val m = totalSec / 60
+    val s = totalSec % 60
+    return "%d:%02d".format(m, s)
+}
+
+private fun parseDurationLabelToMs(label: String): Int {
+    val parts = label.trim().split(":")
+    if (parts.size == 2) {
+        val m = parts[0].toIntOrNull() ?: 0
+        val s = parts[1].toIntOrNull() ?: 0
+        val total = (m * 60 + s) * 1000
+        if (total > 0) return total
+    }
+    return 30_000
 }
 
 object SongCatalog {
+
+    val allowedClipDurationsSec: List<Int> = listOf(15, 20, 30, 45)
+    private const val CLIP_MARKER = "#clip="
+
+    fun baseSongId(rawSongId: String?): String? {
+        if (rawSongId.isNullOrBlank()) return null
+        return rawSongId.substringBefore(CLIP_MARKER).takeIf { it.isNotBlank() }
+    }
+
+    fun encodeClipTag(songId: String, startMs: Int, durationSec: Int): String {
+        val clean = baseSongId(songId) ?: songId
+        return "$clean$CLIP_MARKER${startMs.coerceAtLeast(0)}:${durationSec.coerceIn(5, 60)}"
+    }
+
+    fun parseClipTag(rawSongId: String?): SongClipSelection? {
+        if (rawSongId.isNullOrBlank()) return null
+        val idx = rawSongId.indexOf(CLIP_MARKER)
+        if (idx < 0) return null
+        val baseId = rawSongId.substring(0, idx).takeIf { it.isNotBlank() } ?: return null
+        val meta = rawSongId.substring(idx + CLIP_MARKER.length).split(":")
+        val startMs = meta.getOrNull(0)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        val durSec = meta.getOrNull(1)?.toIntOrNull()?.coerceIn(5, 60) ?: 30
+        return SongClipSelection(songId = baseId, startMs = startMs, durationSec = durSec)
+    }
+
+    fun serializeClipsMap(map: Map<String, SongClipSelection>): String {
+        val obj = JSONObject()
+        map.forEach { (id, clip) ->
+            val clean = baseSongId(id) ?: return@forEach
+            obj.put(
+                clean,
+                JSONObject().apply {
+                    put("startMs", clip.safeStartMs)
+                    put("durationSec", clip.safeDurationSec)
+                }
+            )
+        }
+        return obj.toString()
+    }
+
+    fun deserializeClipsMap(rawJson: String?): Map<String, SongClipSelection> {
+        if (rawJson.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(rawJson)
+            val result = mutableMapOf<String, SongClipSelection>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val id = keys.next()
+                val item = obj.optJSONObject(id) ?: continue
+                result[id] = SongClipSelection(
+                    songId = id,
+                    startMs = item.optInt("startMs", 0).coerceAtLeast(0),
+                    durationSec = item.optInt("durationSec", 30).coerceIn(5, 60)
+                )
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
 
     private val dynamicSongs = ConcurrentHashMap<String, ReelSong>()
 
@@ -179,8 +270,8 @@ object SongCatalog {
     }
 
     fun byId(songId: String?): ReelSong? {
-        if (songId.isNullOrBlank()) return null
-        return dynamicSongs[songId] ?: songs.firstOrNull { it.id == songId }
+        val cleanId = baseSongId(songId) ?: return null
+        return dynamicSongs[cleanId] ?: songs.firstOrNull { it.id == cleanId }
     }
 
     fun findByMusicLabel(musicLabel: String): ReelSong {

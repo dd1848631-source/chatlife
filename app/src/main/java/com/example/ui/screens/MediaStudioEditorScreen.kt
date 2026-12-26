@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.Flip
@@ -87,7 +88,9 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.reels.ReelSong
 import com.example.data.reels.SongCatalog
+import com.example.data.reels.SongClipSelection
 import com.example.ui.components.KeyboardFontRegistry
+import com.example.ui.components.MusicClipTrimmerSheet
 import com.example.ui.components.ReelVideoPlayer
 import com.example.ui.media.DrawStroke
 import com.example.ui.media.EditorStickerOverlay
@@ -136,6 +139,8 @@ fun MediaStudioEditorScreen(
     var adjustments by remember { mutableStateOf(MediaAdjustments(beautyGlow = initialBeautyGlow)) }
     var caption by remember { mutableStateOf("") }
     var selectedSong by remember { mutableStateOf<ReelSong?>(null) }
+    var selectedSongClip by remember { mutableStateOf<SongClipSelection?>(null) }
+    var showMusicTrimmer by remember { mutableStateOf(false) }
     var selectedFontStyleId by remember { mutableStateOf("poppins") }
     var isExporting by remember { mutableStateOf(false) }
 
@@ -200,8 +205,17 @@ fun MediaStudioEditorScreen(
             Button(
                 enabled = !isExporting,
                 onClick = {
+                    val song = selectedSong
+                    val clip = selectedSongClip
+                    val encodedSongId = if (song != null && clip != null) {
+                        SongCatalog.encodeClipTag(song.id, clip.safeStartMs, clip.safeDurationSec)
+                    } else song?.id
                     if (target == StudioMediaTarget.REEL) {
-                        val musicLabel = selectedSong?.label ?: "Original Audio"
+                        val musicLabel = when {
+                            song != null && clip != null -> "${song.title} (${clip.formatRange()}) • ${song.artist}"
+                            song != null -> song.label
+                            else -> "Original Audio"
+                        }
                         onPublishReel(mediaUri, caption.trim(), musicLabel, selectedFontStyleId)
                     } else {
                         isExporting = true
@@ -217,7 +231,7 @@ fun MediaStudioEditorScreen(
                                 prefix = target.name.lowercase()
                             )
                             isExporting = false
-                            onPublishPhoto(exported ?: mediaUri, target, caption.trim(), selectedSong?.id)
+                            onPublishPhoto(exported ?: mediaUri, target, caption.trim(), encodedSongId)
                         }
                     }
                 },
@@ -632,23 +646,57 @@ fun MediaStudioEditorScreen(
                     }
 
                     EditorTool.MUSIC -> {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            item {
-                                FilterChip(
-                                    selected = selectedSong == null,
-                                    onClick = { selectedSong = null },
-                                    label = { Text("No Music") }
-                                )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                item {
+                                    FilterChip(
+                                        selected = selectedSong == null,
+                                        onClick = {
+                                            selectedSong = null
+                                            selectedSongClip = null
+                                        },
+                                        label = { Text("No Music") }
+                                    )
+                                }
+                                items(SongCatalog.allSongs.take(40), key = { it.id }) { song ->
+                                    val prefix = if (song.isFullTrack) "FULL • " else ""
+                                    FilterChip(
+                                        selected = selectedSong?.id == song.id,
+                                        onClick = {
+                                            selectedSong = song
+                                            selectedSongClip = null
+                                            showMusicTrimmer = true
+                                        },
+                                        label = { Text("$prefix${song.title}", maxLines = 1) }
+                                    )
+                                }
                             }
-                            items(SongCatalog.allSongs.take(30), key = { it.id }) { song ->
-                                FilterChip(
-                                    selected = selectedSong?.id == song.id,
-                                    onClick = { selectedSong = song },
-                                    label = { Text(song.title, maxLines = 1) }
-                                )
+                            if (selectedSong != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = selectedSongClip?.let { "✂ ${selectedSong!!.title}: ${it.formatRange()}" }
+                                            ?: "🎵 ${selectedSong!!.title} (tap Trim for 15s–45s)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFFFFD600),
+                                        maxLines = 1,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    FilterChip(
+                                        selected = true,
+                                        onClick = { showMusicTrimmer = true },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.ContentCut, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                        label = { Text("Trim 15–45s") }
+                                    )
+                                }
                             }
                         }
                     }
@@ -748,6 +796,19 @@ fun MediaStudioEditorScreen(
             dismissButton = {
                 TextButton(onClick = { showAddTextDialog = false }) { Text("Cancel") }
             }
+        )
+    }
+
+    if (showMusicTrimmer && selectedSong != null) {
+        MusicClipTrimmerSheet(
+            song = selectedSong!!,
+            initialClip = selectedSongClip,
+            confirmLabel = "Use Line on ${target.label}",
+            onApplyClip = { clip ->
+                selectedSongClip = clip
+                showMusicTrimmer = false
+            },
+            onDismiss = { showMusicTrimmer = false }
         )
     }
 }

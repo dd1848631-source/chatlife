@@ -93,6 +93,7 @@ import com.example.data.model.PublicUserProfile
 import com.example.data.model.ReelUiItem
 import com.example.data.reels.ReelSong
 import com.example.data.reels.SongCatalog
+import com.example.data.reels.SongClipSelection
 import com.example.ui.components.SongPlayerState
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.rememberSongPlayerState
@@ -128,6 +129,8 @@ fun ProfileScreenContent(
     onCreateReel: (videoUri: Uri, caption: String, musicLabel: String, fontStyleId: String) -> Unit,
     onToggleSaveSong: (songId: String, songTitle: String) -> Unit,
     onSetProfileSong: (songId: String?, songTitle: String?) -> Unit,
+    songClips: Map<String, SongClipSelection> = emptyMap(),
+    onSaveSongClip: (SongClipSelection, String) -> Unit = { _, _ -> },
     onSwitchAccount: (String) -> Unit,
     onRegisterAnother: () -> Unit,
     onOpenThemeStore: () -> Unit,
@@ -328,6 +331,7 @@ fun ProfileScreenContent(
 
                 // Instagram-style Pinned Profile Song / Anthem Bar (real playable MP3!)
                 if (profileSong != null) {
+                    val anthemClip = songClips[profileSong.id]
                     val isPlayingAnthem = songPlayer.activeSongId == profileSong.id && songPlayer.isPlaying
                     val isBufferingAnthem = songPlayer.activeSongId == profileSong.id && songPlayer.isBuffering
                     Surface(
@@ -353,10 +357,27 @@ fun ProfileScreenContent(
                                 Spacer(Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(profileSong.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${profileSong.artist} • Profile Song", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                    Text(
+                                        text = anthemClip?.let { "${profileSong.artist} • ✂ ${it.formatRange()}" }
+                                            ?: "${profileSong.artist} • Profile Song",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                                 IconButton(
-                                    onClick = { songPlayer.playOrToggle(profileSong) },
+                                    onClick = {
+                                        if (anthemClip != null) {
+                                            songPlayer.playOrToggle(
+                                                profileSong,
+                                                defaultStartMs = anthemClip.safeStartMs,
+                                                defaultDurationSec = anthemClip.safeDurationSec
+                                            )
+                                        } else {
+                                            songPlayer.playOrToggle(profileSong)
+                                        }
+                                    },
                                     modifier = Modifier.size(48.dp).testTag("profile_anthem_play")
                                 ) {
                                     when {
@@ -772,7 +793,9 @@ fun ProfileScreenContent(
             onSelectReel = { selected ->
                 activeSongDetail = null
                 activeReelViewer = selected
-            }
+            },
+            initialClip = songClips[song.id],
+            onSaveClip = { clip -> onSaveSongClip(clip, song.title) }
         )
     }
 

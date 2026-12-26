@@ -71,6 +71,7 @@ import com.example.ui.screens.IndianMusicExplorerSheet
 import com.example.ui.screens.MediaStudioEditorScreen
 import com.example.ui.screens.StoryArchiveScreen
 import com.example.ui.screens.StudioMediaTarget
+import com.example.ui.screens.UniversalSearchScreen
 import com.example.ui.screens.WatchHistoryScreen
 import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateUiState
@@ -147,6 +148,7 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
     val selectedSongCategory by viewModel.selectedSongCategory.collectAsStateWithLifecycle()
     val selectedSongSource by viewModel.selectedSongSource.collectAsStateWithLifecycle()
     val songSearchQuery by viewModel.songSearchQuery.collectAsStateWithLifecycle()
+    val songClips by viewModel.songClips.collectAsStateWithLifecycle()
     val archivedStories by viewModel.archivedStories.collectAsStateWithLifecycle()
     val watchHistory by viewModel.watchHistory.collectAsStateWithLifecycle()
     var showIndianMusicExplorer by remember { mutableStateOf(false) }
@@ -443,6 +445,30 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                                     }
                                 )
                             },
+                            searchTabContent = {
+                                UniversalSearchScreen(
+                                    allUsers = allAccounts,
+                                    reels = reels,
+                                    posts = posts,
+                                    savedSongIds = savedSongIds,
+                                    profileSongId = profileSongId,
+                                    songClips = songClips,
+                                    followedCreators = followedCreators,
+                                    onToggleSaveSong = viewModel::toggleSaveSong,
+                                    onSetProfileSong = viewModel::setProfileSong,
+                                    onSaveSongClip = viewModel::saveSongClip,
+                                    onToggleFollowCreator = { username ->
+                                        viewModel.toggleFollowCreator(username, "${strings.reelFollowing} @$username", "Unfollowed @$username")
+                                    },
+                                    onOpenDirectChat = { targetId ->
+                                        viewModel.openDirectChat(targetId) { convId ->
+                                            navController.navigate(ChatVibeRoutes.chatRoute(convId))
+                                        }
+                                    },
+                                    onJumpToReels = { selectedHomeTab = HomeTab.REELS },
+                                    onShowMessage = viewModel::emitToast
+                                )
+                            },
                             profileTabContent = {
                                 ProfileScreenContent(
                                     user = currentUser,
@@ -470,6 +496,8 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                                     },
                                     onToggleSaveSong = viewModel::toggleSaveSong,
                                     onSetProfileSong = viewModel::setProfileSong,
+                                    songClips = songClips,
+                                    onSaveSongClip = viewModel::saveSongClip,
                                     onSwitchAccount = { uid ->
                                         viewModel.switchAccount(uid)
                                         selectedHomeTab = HomeTab.CHATS
@@ -792,6 +820,8 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                     searchQuery = songSearchQuery,
                     savedSongIds = savedSongIds,
                     profileSongId = profileSongId,
+                    songClips = songClips,
+                    onSaveSongClip = viewModel::saveSongClip,
                     onSelectCategory = viewModel::selectSongCategory,
                     onSelectSource = viewModel::selectSongSource,
                     onSearch = viewModel::searchIndianSongs,

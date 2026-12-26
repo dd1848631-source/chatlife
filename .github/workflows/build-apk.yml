@@ -92,11 +92,102 @@ jobs:
 
           echo "Temporary debug keystore created successfully."
 
+      - name: Configure ZegoCloud secrets
+        id: zego_secrets
+        env:
+          ZEGOCLOUD_APP_ID: ${{ secrets.ZEGOCLOUD_APP_ID }}
+          ZEGOCLOUD_APP_SIGN: ${{ secrets.ZEGOCLOUD_APP_SIGN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import pathlib
+
+          def clean(val: str) -> str:
+              v = (val or "").strip()
+              if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+                  v = v[1:-1].strip()
+              return v
+
+          app_id = clean(os.environ.get("ZEGOCLOUD_APP_ID", ""))
+          app_sign = clean(os.environ.get("ZEGOCLOUD_APP_SIGN", ""))
+
+          id_valid = app_id.isdigit() and int(app_id) > 0
+          sign_valid = (
+              len(app_sign) >= 16
+              and not app_sign.upper().startswith("YOUR_")
+              and app_sign.lower() != "free"
+          )
+
+          env_path = pathlib.Path(".env")
+          out_path = os.environ.get("GITHUB_OUTPUT")
+
+          if id_valid and sign_valid:
+              env_path.write_text(
+                  f"ZEGOCLOUD_APP_ID={app_id}\nZEGOCLOUD_APP_SIGN={app_sign}\n",
+                  encoding="utf-8",
+              )
+              os.chmod(env_path, 0o600)
+              print(f"::notice::ZegoCloud secrets injected into .env (AppID len={len(app_id)}, AppSign len={len(app_sign)}).")
+              configured = "true"
+          else:
+              if env_path.exists():
+                  env_path.unlink()
+              reasons = []
+              if not id_valid:
+                  reasons.append(f"ZEGOCLOUD_APP_ID missing/non-numeric (len={len(app_id)})")
+              if not sign_valid:
+                  reasons.append(f"ZEGOCLOUD_APP_SIGN missing/invalid placeholder (len={len(app_sign)})")
+              print("::warning::ZegoCloud voice/video calls will show 'Setup Required': " + "; ".join(reasons) + ". Add both in GitHub Repo Settings -> Secrets and variables -> Actions.")
+              configured = "false"
+
+          if out_path:
+              with open(out_path, "a", encoding="utf-8") as f:
+                  f.write(f"configured={configured}\n")
+          PY
+
       - name: Build debug APK
         shell: bash
         run: |
           set -euo pipefail
           gradle :app:assembleDebug --stacktrace --no-daemon
+
+      - name: Verify ZegoCloud BuildConfig injection
+        id: verify_zego
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, pathlib, re
+
+          bc_path = pathlib.Path("app/build/generated/source/buildConfig/debug/com/example/BuildConfig.java")
+          if not bc_path.exists():
+              print("::warning::BuildConfig.java not found at expected path; skipping ZegoCloud verification.")
+              raise SystemExit(0)
+
+          text = bc_path.read_text(encoding="utf-8")
+          m_id = re.search(r'ZEGOCLOUD_APP_ID\s*=\s*"([^"]*)"', text)
+          m_sign = re.search(r'ZEGOCLOUD_APP_SIGN\s*=\s*"([^"]*)"', text)
+
+          app_id = (m_id.group(1).strip() if m_id else "")
+          app_sign = (m_sign.group(1).strip() if m_sign else "")
+
+          id_ok = app_id.isdigit() and int(app_id) > 0
+          sign_ok = len(app_sign) >= 16 and not app_sign.upper().startswith("YOUR_") and app_sign.lower() != "free"
+
+          if id_ok and sign_ok:
+              print(f"::notice::BuildConfig verified: ZEGOCLOUD_APP_ID (len={len(app_id)}) and ZEGOCLOUD_APP_SIGN (len={len(app_sign)}) are embedded.")
+          else:
+              print(f"::warning::BuildConfig ZegoCloud check incomplete (id_ok={id_ok}, sign_ok={sign_ok}, id_len={len(app_id)}, sign_len={len(app_sign)}).")
+          PY
+
+      - name: Cleanup temporary secrets file
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f .env app/.env
 
       - name: Verify debug APK
         id: verify_apk
@@ -228,12 +319,18 @@ jobs:
           RELEASE_TAG: ${{ steps.publish_release.outputs.release_tag }}
           RELEASE_TITLE: ${{ steps.publish_release.outputs.release_title }}
           ASSET_NAME: ${{ steps.prepare_asset.outputs.asset_name }}
+          ZEGO_CONFIGURED: ${{ steps.zego_secrets.outputs.configured }}
         shell: bash
         run: |
           set -euo pipefail
           {
             echo "## Debug APK Build Summary"
             echo ""
+            if [[ "${ZEGO_CONFIGURED:-false}" == "true" ]]; then
+              echo "- **ZegoCloud Calling Credentials:** Injected from GitHub Secrets"
+            else
+              echo "- **ZegoCloud Calling Credentials:** Missing/invalid (add \`ZEGOCLOUD_APP_ID\` & \`ZEGOCLOUD_APP_SIGN\` in GitHub Secrets)"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [[ "$UPLOAD_OUTCOME" == "success" ]]; then

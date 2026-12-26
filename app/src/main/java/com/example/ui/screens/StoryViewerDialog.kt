@@ -116,6 +116,7 @@ fun StoryViewerDialog(
 
     val currentStory = stories.getOrNull(currentIndex) ?: return
     val linkedSong = remember(currentStory.story.songId) { SongCatalog.byId(currentStory.story.songId) }
+    val linkedClip = remember(currentStory.story.songId) { SongCatalog.parseClipTag(currentStory.story.songId) }
     val imageModel = remember(currentStory.story.imagePath) {
         if (FeedCatalog.isRemoteMedia(currentStory.story.imagePath)) currentStory.story.imagePath
         else File(currentStory.story.imagePath)
@@ -362,14 +363,25 @@ fun StoryViewerDialog(
                             Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "${linkedSong.title} • ${linkedSong.artist}",
+                                text = linkedClip?.let { "${linkedSong.title} • ${it.formatRange()}" }
+                                    ?: "${linkedSong.title} • ${linkedSong.artist}",
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             IconButton(
-                                onClick = { songPlayer.playOrToggle(linkedSong) },
+                                onClick = {
+                                    if (linkedClip != null) {
+                                        songPlayer.playOrToggle(
+                                            linkedSong,
+                                            defaultStartMs = linkedClip.safeStartMs,
+                                            defaultDurationSec = linkedClip.safeDurationSec
+                                        )
+                                    } else {
+                                        songPlayer.playOrToggle(linkedSong)
+                                    }
+                                },
                                 modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(

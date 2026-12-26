@@ -61,28 +61,88 @@ class SongPlayerState(private val appContext: Context? = null) {
         private set
     var errorMessage by mutableStateOf<String?>(null)
         private set
+    var clipStartMs by mutableIntStateOf(0)
+        private set
+    var clipDurationSec by mutableIntStateOf(0)
+        private set
+    private var loopClipWindow: Boolean = false
 
-    fun playOrToggle(song: ReelSong) {
+    val hasClipWindow: Boolean get() = clipDurationSec > 0
+    val clipEndMs: Int
+        get() = if (hasClipWindow) {
+            val rawEnd = clipStartMs + clipDurationSec * 1000
+            if (durationMs > 0) rawEnd.coerceAtMost(durationMs) else rawEnd
+        } else durationMs
+
+    fun setClipWindow(startMs: Int, durationSec: Int, loopClip: Boolean = true, seekNow: Boolean = false) {
+        clipStartMs = startMs.coerceAtLeast(0)
+        clipDurationSec = durationSec.coerceAtLeast(0)
+        loopClipWindow = loopClip && durationSec > 0
+        if (seekNow && isPrepared && mediaPlayer != null) {
+            seekToMs(clipStartMs)
+        }
+    }
+
+    fun clearClipWindow() {
+        clipStartMs = 0
+        clipDurationSec = 0
+        loopClipWindow = false
+    }
+
+    fun playClip(song: ReelSong, startMs: Int, durationSec: Int, loopClip: Boolean = true) {
+        val safeStart = startMs.coerceAtLeast(0)
+        val safeDur = durationSec.coerceIn(5, 60)
         if (activeSongId == song.id && mediaPlayer != null && isPrepared) {
+            clipStartMs = safeStart
+            clipDurationSec = safeDur
+            loopClipWindow = loopClip
+            seekToMs(safeStart)
             runCatching {
-                if (isPlaying) {
-                    mediaPlayer?.pause()
-                    isPlaying = false
-                } else {
+                if (!isPlaying) {
                     mediaPlayer?.start()
                     isPlaying = true
                 }
             }
             return
         }
+        startStream(song = song, startMs = safeStart, durationSec = safeDur, loopClip = loopClip)
+    }
 
+    fun playOrToggle(song: ReelSong, defaultStartMs: Int = 0, defaultDurationSec: Int = 0) {
+        if (activeSongId == song.id && mediaPlayer != null && isPrepared) {
+            runCatching {
+                if (isPlaying) {
+                    mediaPlayer?.pause()
+                    isPlaying = false
+                } else {
+                    if (hasClipWindow && currentMs >= clipEndMs - 250) {
+                        seekToMs(clipStartMs)
+                    }
+                    mediaPlayer?.start()
+                    isPlaying = true
+                }
+            }
+            return
+        }
+        startStream(
+            song = song,
+            startMs = defaultStartMs.coerceAtLeast(0),
+            durationSec = defaultDurationSec.coerceAtLeast(0),
+            loopClip = defaultDurationSec > 0
+        )
+    }
+
+    private fun startStream(song: ReelSong, startMs: Int, durationSec: Int, loopClip: Boolean) {
         releaseInternal()
         activeSongId = song.id
+        clipStartMs = startMs
+        clipDurationSec = durationSec
+        loopClipWindow = loopClip && durationSec > 0
         isBuffering = true
         isPlaying = false
         errorMessage = null
         progress = 0f
-        currentMs = 0
+        currentMs = startMs
         durationMs = 0
         scheduleBufferingWatchdog()
 
@@ -108,18 +168,31 @@ class SongPlayerState(private val appContext: Context? = null) {
                     cancelBufferingWatchdog()
                     this@SongPlayerState.isPrepared = true
                     this@SongPlayerState.isBuffering = false
-                    this@SongPlayerState.durationMs = prepared.duration.coerceAtLeast(0)
+                    val dur = prepared.duration.coerceAtLeast(0)
+                    this@SongPlayerState.durationMs = dur
+                    val safeStart = if (dur > 0) this@SongPlayerState.clipStartMs.coerceIn(0, (dur - 1000).coerceAtLeast(0)) else 0
+                    this@SongPlayerState.clipStartMs = safeStart
                     runCatching {
+                        if (safeStart > 0) prepared.seekTo(safeStart)
                         prepared.start()
                         this@SongPlayerState.isPlaying = true
                     }
                 }
                 setOnCompletionListener {
                     cancelBufferingWatchdog()
-                    this@SongPlayerState.isPlaying = false
-                    this@SongPlayerState.progress = 0f
-                    this@SongPlayerState.currentMs = 0
-                    runCatching { seekTo(0) }
+                    if (this@SongPlayerState.loopClipWindow && this@SongPlayerState.hasClipWindow) {
+                        runCatching {
+                            seekTo(this@SongPlayerState.clipStartMs)
+                            start()
+                            this@SongPlayerState.isPlaying = true
+                            this@SongPlayerState.currentMs = this@SongPlayerState.clipStartMs
+                        }
+                    } else {
+                        this@SongPlayerState.isPlaying = false
+                        this@SongPlayerState.progress = 0f
+                        this@SongPlayerState.currentMs = 0
+                        runCatching { seekTo(0) }
+                    }
                 }
                 setOnInfoListener { _, what, _ ->
                     when (what) {
@@ -165,6 +238,19 @@ class SongPlayerState(private val appContext: Context? = null) {
         }
     }
 
+    fun seekToMs(targetMs: Int) {
+        val mp = mediaPlayer ?: return
+        if (!isPrepared) return
+        val clamped = if (durationMs > 0) targetMs.coerceIn(0, durationMs) else targetMs.coerceAtLeast(0)
+        runCatching {
+            mp.seekTo(clamped)
+            currentMs = clamped
+            if (durationMs > 0) {
+                progress = (clamped.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+            }
+        }
+    }
+
     fun syncProgress() {
         val mp = mediaPlayer ?: return
         if (!isPrepared) return
@@ -174,6 +260,14 @@ class SongPlayerState(private val appContext: Context? = null) {
             durationMs = dur
             currentMs = pos
             progress = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+            // Enforce trimmed clip loop window smoothly
+            if (loopClipWindow && hasClipWindow && pos >= clipEndMs) {
+                runCatching {
+                    mp.seekTo(clipStartMs)
+                    currentMs = clipStartMs
+                    progress = (clipStartMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                }
+            }
         }
     }
 
@@ -186,6 +280,7 @@ class SongPlayerState(private val appContext: Context? = null) {
         currentMs = 0
         durationMs = 0
         errorMessage = null
+        clearClipWindow()
     }
 
     private fun releaseInternal() {

@@ -101,7 +101,7 @@ enum class HomeTab {
     FEED,
     REELS,
     CHATS,
-    VIBE,
+    SEARCH,
     PROFILE
 }
 
@@ -123,6 +123,7 @@ fun HomeScreen(
     onOpenSetupInfo: () -> Unit,
     feedTabContent: @Composable () -> Unit,
     reelsTabContent: @Composable () -> Unit,
+    searchTabContent: @Composable () -> Unit,
     profileTabContent: @Composable () -> Unit
 ) {
     val strings = LocalStrings.current
@@ -217,17 +218,13 @@ fun HomeScreen(
                                 onNewAction = {
                                     if (showGroupsOnly) showNewGroupDialog = true else showNewChatDialog = true
                                 },
+                                onOpenThemeStore = onOpenThemeStore,
                                 onOpenSettings = onOpenSettings,
                                 onOpenSetupInfo = onOpenSetupInfo
                             )
                             HomeTab.FEED -> feedTabContent()
                             HomeTab.REELS -> reelsTabContent()
-                            HomeTab.VIBE -> CustomizeHubTab(
-                                onOpenThemeStore = onOpenThemeStore,
-                                onOpenFontStore = onOpenFontStore,
-                                onOpenSettings = onOpenSettings,
-                                onOpenPrivacy = onOpenPrivacy
-                            )
+                            HomeTab.SEARCH -> searchTabContent()
                             HomeTab.PROFILE -> profileTabContent()
                         }
                     }
@@ -276,6 +273,7 @@ private fun ChatListTab(
     privacySettings: PrivacySettings,
     onOpenChat: (String) -> Unit,
     onNewAction: () -> Unit,
+    onOpenThemeStore: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSetupInfo: () -> Unit
 ) {
@@ -315,8 +313,13 @@ private fun ChatListTab(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("home_settings_button")) {
-                Icon(Icons.Rounded.Settings, contentDescription = strings.settings, tint = MaterialTheme.colorScheme.onBackground)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onOpenThemeStore, modifier = Modifier.testTag("home_theme_button")) {
+                    Icon(Icons.Rounded.Palette, contentDescription = strings.themeStore, tint = MaterialTheme.colorScheme.primary)
+                }
+                IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("home_settings_button")) {
+                    Icon(Icons.Rounded.Settings, contentDescription = strings.settings, tint = MaterialTheme.colorScheme.onBackground)
+                }
             }
         }
 
@@ -774,7 +777,7 @@ private fun tabIcon(tab: HomeTab, selected: Boolean) = when (tab) {
     HomeTab.CHATS -> if (selected) Icons.Rounded.ChatBubble else Icons.Rounded.ChatBubbleOutline
     HomeTab.FEED -> if (selected) Icons.Rounded.DynamicFeed else Icons.Outlined.DynamicFeed
     HomeTab.REELS -> if (selected) Icons.Rounded.VideoLibrary else Icons.Outlined.VideoLibrary
-    HomeTab.VIBE -> Icons.Rounded.Palette
+    HomeTab.SEARCH -> Icons.Rounded.Search
     HomeTab.PROFILE -> if (selected) Icons.Rounded.Person else Icons.Rounded.PersonOutline
 }
 
@@ -785,7 +788,7 @@ private fun tabLabel(tab: HomeTab): String {
         HomeTab.CHATS -> s.tabChats
         HomeTab.FEED -> "Feed"
         HomeTab.REELS -> s.tabReels
-        HomeTab.VIBE -> s.tabCustomize
+        HomeTab.SEARCH -> "Search"
         HomeTab.PROFILE -> s.tabProfile
     }
 }

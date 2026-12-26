@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -45,7 +46,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +64,8 @@ import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
 import com.example.data.model.ReelUiItem
 import com.example.data.reels.ReelSong
+import com.example.data.reels.SongClipSelection
+import com.example.ui.components.MusicClipTrimmerSheet
 import com.example.ui.components.SongPlayerState
 import com.example.ui.components.formatSongTime
 import com.example.ui.components.rememberSongPlayerState
@@ -79,9 +85,14 @@ fun SongDetailSheet(
     onToggleSaveSong: () -> Unit,
     onSetProfileSong: () -> Unit,
     onUseAudio: () -> Unit,
-    onSelectReel: (ReelUiItem) -> Unit = {}
+    onSelectReel: (ReelUiItem) -> Unit = {},
+    initialClip: SongClipSelection? = null,
+    onSaveClip: ((SongClipSelection) -> Unit)? = null
 ) {
     val playerState: SongPlayerState = rememberSongPlayerState()
+    var activeClip by remember(song.id, initialClip) { mutableStateOf(initialClip) }
+    var showTrimmer by remember { mutableStateOf(false) }
+
     val isThisActive = playerState.activeSongId == song.id
     val isPlaying = isThisActive && playerState.isPlaying
     val isBuffering = isThisActive && playerState.isBuffering
@@ -98,9 +109,14 @@ fun SongDetailSheet(
         }
     }
 
-    // Auto-start preview on sheet open for instant Instagram-style listening
+    // Auto-start preview on sheet open (from selected clip offset if present)
     LaunchedEffect(song.id) {
-        playerState.playOrToggle(song)
+        val clip = activeClip
+        if (clip != null) {
+            playerState.playClip(song, clip.safeStartMs, clip.safeDurationSec, loopClip = true)
+        } else {
+            playerState.playOrToggle(song)
+        }
     }
 
     ModalBottomSheet(onDismissRequest = {
@@ -283,6 +299,40 @@ fun SongDetailSheet(
                 }
             }
 
+            // Active Clip Indicator + Trim Trigger
+            Surface(
+                onClick = {
+                    playerState.stop()
+                    showTrimmer = true
+                },
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth().testTag("song_trim_clip_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCut,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = activeClip?.let { "Selected line: ${it.formatRange()} • Tap to adjust" }
+                            ?: "Cut 15s / 20s / 30s / 45s from anywhere in this song",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
             playerState.errorMessage?.let { err ->
                 Text(
                     text = err,
@@ -393,5 +443,20 @@ fun SongDetailSheet(
                 }
             }
         }
+    }
+
+    if (showTrimmer) {
+        MusicClipTrimmerSheet(
+            song = song,
+            initialClip = activeClip,
+            confirmLabel = "Use Selected Line",
+            onApplyClip = { clip ->
+                activeClip = clip
+                onSaveClip?.invoke(clip)
+                showTrimmer = false
+                playerState.playClip(song, clip.safeStartMs, clip.safeDurationSec, loopClip = true)
+            },
+            onDismiss = { showTrimmer = false }
+        )
     }
 }

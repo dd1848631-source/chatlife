@@ -94,19 +94,31 @@ object IndianMusicApi {
         } else null
 
         val itunesList = runCatching { itunesDeferred?.await().orEmpty() }.getOrDefault(emptyList())
-        val audiusList = runCatching { audiusDeferred?.await().orEmpty() }.getOrDefault(emptyList())
+        var audiusList = runCatching { audiusDeferred?.await().orEmpty() }.getOrDefault(emptyList())
 
-        // Interleave full tracks and official Indian clips cleanly when showing ALL
-        val merged = if (source == MusicSourceFilter.ALL && audiusList.isNotEmpty() && itunesList.isNotEmpty()) {
-            buildList {
-                val max = maxOf(itunesList.size, audiusList.size)
-                for (i in 0 until max) {
-                    itunesList.getOrNull(i)?.let { add(it) }
-                    if (i < audiusList.size) add(audiusList[i])
+        // If user asked for Full Tracks but the niche query returned zero Audius matches, fall back to iTunes clips
+        val fallbackItunes = if (source == MusicSourceFilter.FULL_TRACKS && audiusList.isEmpty()) {
+            runCatching { withContext(Dispatchers.IO) { fetchItunesSongs(cleanQuery, limit = limit) } }
+                .getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+
+        // Prioritize FULL tracks first so users can cut any 15s–45s part from the middle
+        val merged = when (source) {
+            MusicSourceFilter.FULL_TRACKS -> audiusList.ifEmpty { fallbackItunes }
+            MusicSourceFilter.OFFICIAL_CLIPS -> itunesList
+            MusicSourceFilter.ALL -> {
+                if (audiusList.isNotEmpty() && itunesList.isNotEmpty()) {
+                    buildList {
+                        // Put full-length tracks first so users get full songs upfront
+                        addAll(audiusList)
+                        addAll(itunesList)
+                    }
+                } else {
+                    audiusList + itunesList
                 }
             }
-        } else {
-            itunesList + audiusList
         }.distinctBy { it.id }
 
         if (merged.isNotEmpty()) {
