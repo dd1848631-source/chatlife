@@ -59,10 +59,11 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Restore permanent debug keystore
+      - name: Restore or create permanent debug keystore
         id: restore_keystore
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          TARGET_BRANCH: ${{ github.ref_name }}
         shell: bash
         run: |
           set -euo pipefail
@@ -71,7 +72,22 @@ jobs:
             exit 1
           fi
 
-          python3 - <<'PY'
+          # Ensure we know whether secret or repo file is available
+          STATUS="$(python3 - <<'PY'
+          import os, pathlib
+          secret_b64 = os.environ.get("DEBUG_KEYSTORE_BASE64", "")
+          repo_b64_path = pathlib.Path("debug.keystore.base64")
+          if secret_b64.strip():
+              print("secret")
+          elif repo_b64_path.is_file() and repo_b64_path.stat().st_size > 0:
+              print("repo")
+          else:
+              print("missing")
+          PY
+          )"
+
+          if [[ "$STATUS" == "secret" || "$STATUS" == "repo" ]]; then
+            python3 - <<'PY'
           import base64
           import os
           import pathlib
@@ -84,15 +100,9 @@ jobs:
           if secret_b64.strip():
               raw = secret_b64
               source = "GitHub Secret (DEBUG_KEYSTORE_BASE64)"
-          elif repo_b64_path.is_file() and repo_b64_path.stat().st_size > 0:
+          else:
               raw = repo_b64_path.read_text(encoding="utf-8")
               source = "Repository file (debug.keystore.base64)"
-          else:
-              raise SystemExit(
-                  "::error::Permanent keystore not found! Provide DEBUG_KEYSTORE_BASE64 in GitHub Secrets "
-                  "or keep debug.keystore.base64 in the repository root. Refusing to generate a random "
-                  "keystore because that causes Android 'Package signature conflicts' on in-app updates."
-              )
 
           cleaned = "".join(raw.split())
           try:
@@ -111,9 +121,78 @@ jobs:
               with open(out_path, "a", encoding="utf-8") as f:
                   f.write(f"source={source}\n")
           PY
+          else
+            echo "::notice::No DEBUG_KEYSTORE_BASE64 secret or debug.keystore.base64 found. Generating a permanent debug.keystore and saving debug.keystore.base64 to the repository root."
+            rm -f ./debug.keystore
+            "${JAVA_HOME}/bin/keytool" -genkeypair \
+              -v \
+              -keystore "./debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 >/dev/null
+            chmod 600 ./debug.keystore
+
+            python3 - <<'PY'
+          import base64
+          import os
+          import pathlib
+
+          ks_bytes = pathlib.Path("debug.keystore").read_bytes()
+          if not ks_bytes:
+              raise SystemExit("::error::Generated debug.keystore is empty.")
+          b64_str = base64.b64encode(ks_bytes).decode("ascii")
+          pathlib.Path("debug.keystore.base64").write_text(b64_str + "\n", encoding="utf-8")
+          print(f"::notice::Saved debug.keystore.base64 ({len(b64_str)} base64 chars).")
+
+          out_path = os.environ.get("GITHUB_OUTPUT")
+          if out_path:
+              with open(out_path, "a", encoding="utf-8") as f:
+                  f.write("source=Auto-generated & saved to repo (debug.keystore.base64)\n")
+          PY
+
+            BRANCH="${TARGET_BRANCH:-main}"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+            # Only stage debug.keystore.base64 (never stage debug.keystore or .env)
+            git add -- debug.keystore.base64
+            if ! git diff --cached --quiet; then
+              git commit -m "chore(ci): save permanent debug.keystore.base64 [skip ci]"
+              if git fetch origin "$BRANCH" >/dev/null 2>&1; then
+                # If a concurrent run already committed debug.keystore.base64, abort push and use the committed one
+                if git show "origin/${BRANCH}:debug.keystore.base64" >/dev/null 2>&1; then
+                  echo "::warning::debug.keystore.base64 was already added on origin/${BRANCH} concurrently; using remote file for consistency."
+                  git reset --hard "origin/${BRANCH}"
+                  python3 - <<'PY'
+          import base64, os, pathlib
+          raw = pathlib.Path("debug.keystore.base64").read_text(encoding="utf-8")
+          data = base64.b64decode("".join(raw.split()), validate=True)
+          pathlib.Path("debug.keystore").write_bytes(data)
+          os.chmod("debug.keystore", 0o600)
+          PY
+                else
+                  if git push origin "HEAD:${BRANCH}"; then
+                    echo "::notice::Committed and pushed debug.keystore.base64 to origin/${BRANCH}."
+                  else
+                    echo "::warning::Could not push debug.keystore.base64 to origin/${BRANCH}. Check branch protection or workflow write permissions."
+                  fi
+                fi
+              else
+                if git push origin "HEAD:${BRANCH}"; then
+                  echo "::notice::Committed and pushed debug.keystore.base64 to origin/${BRANCH}."
+                else
+                  echo "::warning::Could not push debug.keystore.base64 to origin/${BRANCH}. Check branch protection or workflow write permissions."
+                fi
+              fi
+            fi
+          fi
 
           KEYSTORE_INFO="$("${JAVA_HOME}/bin/keytool" -list -v -keystore "./debug.keystore" -storepass android -alias androiddebugkey 2>&1)" || {
-            echo "::error::Restored debug.keystore failed verification with alias 'androiddebugkey' and storepass 'android'."
+            echo "::error::debug.keystore failed verification with alias 'androiddebugkey' and storepass 'android'."
             echo "$KEYSTORE_INFO"
             exit 1
           }
