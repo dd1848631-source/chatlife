@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          token: ${{ github.token }}
 
       - name: Set up Temurin Java 17
         uses: actions/setup-java@v4
@@ -64,6 +66,7 @@ jobs:
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           TARGET_BRANCH: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
         shell: bash
         run: |
           set -euo pipefail
@@ -155,37 +158,42 @@ jobs:
           PY
 
             BRANCH="${TARGET_BRANCH:-main}"
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            if [[ "${REF_TYPE:-branch}" != "branch" ]]; then
+              echo "::warning::Skipping debug.keystore.base64 push because ref '${BRANCH}' is not a branch (${REF_TYPE:-unknown})."
+            else
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-            # Only stage debug.keystore.base64 (never stage debug.keystore or .env)
-            git add -- debug.keystore.base64
-            if ! git diff --cached --quiet; then
-              git commit -m "chore(ci): save permanent debug.keystore.base64 [skip ci]"
-              if git fetch origin "$BRANCH" >/dev/null 2>&1; then
-                # If a concurrent run already committed debug.keystore.base64, abort push and use the committed one
-                if git show "origin/${BRANCH}:debug.keystore.base64" >/dev/null 2>&1; then
-                  echo "::warning::debug.keystore.base64 was already added on origin/${BRANCH} concurrently; using remote file for consistency."
-                  git reset --hard "origin/${BRANCH}"
-                  python3 - <<'PY'
+              # Only stage debug.keystore.base64 (never stage debug.keystore or .env)
+              git add -- debug.keystore.base64
+              if ! git diff --cached --quiet; then
+                git commit -m "chore(ci): save permanent debug.keystore.base64 [skip ci]"
+                if git fetch origin "$BRANCH" >/dev/null 2>&1; then
+                  # If a concurrent run already committed debug.keystore.base64, abort push and use the committed one
+                  if git show "origin/${BRANCH}:debug.keystore.base64" >/dev/null 2>&1; then
+                    echo "::warning::debug.keystore.base64 was already added on origin/${BRANCH} concurrently; using remote file for consistency."
+                    git reset --hard "origin/${BRANCH}"
+                    python3 - <<'PY'
           import base64, os, pathlib
           raw = pathlib.Path("debug.keystore.base64").read_text(encoding="utf-8")
           data = base64.b64decode("".join(raw.split()), validate=True)
           pathlib.Path("debug.keystore").write_bytes(data)
           os.chmod("debug.keystore", 0o600)
           PY
+                  else
+                    git rebase "origin/${BRANCH}" || git rebase --abort || true
+                    if git push origin "HEAD:${BRANCH}"; then
+                      echo "::notice::Committed and pushed debug.keystore.base64 to origin/${BRANCH}."
+                    else
+                      echo "::warning::Could not push debug.keystore.base64 to origin/${BRANCH}. Check branch protection or workflow write permissions."
+                    fi
+                  fi
                 else
                   if git push origin "HEAD:${BRANCH}"; then
                     echo "::notice::Committed and pushed debug.keystore.base64 to origin/${BRANCH}."
                   else
                     echo "::warning::Could not push debug.keystore.base64 to origin/${BRANCH}. Check branch protection or workflow write permissions."
                   fi
-                fi
-              else
-                if git push origin "HEAD:${BRANCH}"; then
-                  echo "::notice::Committed and pushed debug.keystore.base64 to origin/${BRANCH}."
-                else
-                  echo "::warning::Could not push debug.keystore.base64 to origin/${BRANCH}. Check branch protection or workflow write permissions."
                 fi
               fi
             fi
