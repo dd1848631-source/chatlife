@@ -1,0 +1,209 @@
+name: Build Signed Release APK (Amazon & Stores)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'store-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-release-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ github.token }}
+
+      - name: Set up Temurin Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Restore permanent release keystore from GitHub Secrets
+        id: release_keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          MISSING=()
+          [[ -z "${RELEASE_KEYSTORE_BASE64:-}" ]] && MISSING+=("RELEASE_KEYSTORE_BASE64")
+          [[ -z "${RELEASE_STORE_PASSWORD:-}" ]] && MISSING+=("RELEASE_STORE_PASSWORD")
+          [[ -z "${RELEASE_KEY_PASSWORD:-}" ]] && MISSING+=("RELEASE_KEY_PASSWORD")
+
+          if (( ${#MISSING[@]} > 0 )); then
+            echo "::error::Missing required GitHub Secrets for signed Release APK: ${MISSING[*]}. Add them under Repo Settings -> Secrets and variables -> Actions. Generate your permanent keystore ONCE locally with: keytool -genkeypair -v -keystore my-upload-key.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload"
+            exit 1
+          fi
+
+          python3 - <<'PY'
+          import base64, os, pathlib
+
+          raw = os.environ["RELEASE_KEYSTORE_BASE64"]
+          cleaned = "".join(raw.split())
+          try:
+              data = base64.b64decode(cleaned, validate=True)
+          except Exception as exc:
+              raise SystemExit(f"::error::RELEASE_KEYSTORE_BASE64 is not valid base64: {exc}")
+
+          if not data:
+              raise SystemExit("::error::Decoded release keystore is empty.")
+
+          ks_path = pathlib.Path("my-upload-key.jks")
+          ks_path.write_bytes(data)
+          os.chmod(ks_path, 0o600)
+          print(f"::notice::Restored release keystore ({len(data)} bytes).")
+          PY
+
+          KEYSTORE_INFO="$("${JAVA_HOME}/bin/keytool" -list -v -keystore "./my-upload-key.jks" -storepass "$RELEASE_STORE_PASSWORD" -alias upload 2>&1)" || {
+            echo "::error::Failed to verify my-upload-key.jks with alias 'upload' and RELEASE_STORE_PASSWORD."
+            exit 1
+          }
+
+          CERT_SHA256="$(printf '%s\n' "$KEYSTORE_INFO" | awk '/SHA256:/ {print $2; exit}')"
+          if [[ -z "${CERT_SHA256:-}" ]]; then
+            echo "::error::Could not extract SHA-256 fingerprint from release keystore."
+            exit 1
+          fi
+          echo "cert_sha256=${CERT_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "::notice::Release signing certificate SHA-256: ${CERT_SHA256}"
+
+      - name: Configure ZegoCloud secrets
+        id: zego_secrets
+        env:
+          ZEGOCLOUD_APP_ID: ${{ secrets.ZEGOCLOUD_APP_ID }}
+          ZEGOCLOUD_APP_SIGN: ${{ secrets.ZEGOCLOUD_APP_SIGN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, pathlib
+
+          def clean(val: str) -> str:
+              v = (val or "").strip()
+              if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+                  v = v[1:-1].strip()
+              return v
+
+          app_id = clean(os.environ.get("ZEGOCLOUD_APP_ID", ""))
+          app_sign = clean(os.environ.get("ZEGOCLOUD_APP_SIGN", ""))
+          id_valid = app_id.isdigit() and int(app_id) > 0
+          sign_valid = len(app_sign) >= 16 and not app_sign.upper().startswith("YOUR_") and app_sign.lower() != "free"
+
+          env_path = pathlib.Path(".env")
+          if id_valid and sign_valid:
+              env_path.write_text(f"ZEGOCLOUD_APP_ID={app_id}\nZEGOCLOUD_APP_SIGN={app_sign}\n", encoding="utf-8")
+              os.chmod(env_path, 0o600)
+              configured = "true"
+              print(f"::notice::ZegoCloud secrets injected into .env for release build.")
+          else:
+              if env_path.exists():
+                  env_path.unlink()
+              configured = "false"
+              print("::warning::ZegoCloud secrets missing/invalid; voice/video calls will prompt for setup.")
+
+          out_path = os.environ.get("GITHUB_OUTPUT")
+          if out_path:
+              with open(out_path, "a", encoding="utf-8") as f:
+                  f.write(f"configured={configured}\n")
+          PY
+
+      - name: Build signed Release APK
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle :app:assembleRelease --stacktrace --no-daemon
+
+      - name: Cleanup temporary secrets and keystore files
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f .env app/.env my-upload-key.jks
+
+      - name: Verify signed Release APK
+        id: verify_apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          if [[ ! -f "$APK_PATH" || ! -s "$APK_PATH" ]]; then
+            echo "::error::Signed release APK not found at ${APK_PATH}."
+            find app/build/outputs/apk -type f -name '*.apk' || true
+            exit 1
+          fi
+
+          APP_VERSION_NAME="$(grep -E 'versionName[[:space:]]*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+          APP_VERSION_CODE="$(grep -E 'versionCode[[:space:]]*=' app/build.gradle.kts | head -n1 | sed -E 's/[^0-9]*([0-9]+).*/\1/' || true)"
+          APP_VERSION_NAME="${APP_VERSION_NAME:-1.0}"
+          APP_VERSION_CODE="${APP_VERSION_CODE:-1}"
+
+          ASSET_NAME="chatvibe-v${APP_VERSION_NAME}-release-signed.apk"
+          cp "$APK_PATH" "${RUNNER_TEMP}/${ASSET_NAME}"
+
+          # Verify APK signature with apksigner when Android build-tools are present
+          if [[ -n "${ANDROID_HOME:-}" && -d "${ANDROID_HOME}/build-tools" ]]; then
+            APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n1 || true)"
+            if [[ -n "$APKSIGNER" && -x "$APKSIGNER" ]]; then
+              "$APKSIGNER" verify --verbose --print-certs "$APK_PATH" | head -n 25
+            fi
+          fi
+
+          echo "app_version_name=${APP_VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "app_version_code=${APP_VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "asset_name=${ASSET_NAME}" >> "$GITHUB_OUTPUT"
+          echo "asset_path=${RUNNER_TEMP}/${ASSET_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Verified store-ready Release APK: ${ASSET_NAME} (v${APP_VERSION_NAME}, code ${APP_VERSION_CODE})"
+
+      - name: Upload signed Release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chatvibe-release-apk
+          path: ${{ steps.verify_apk.outputs.asset_path }}
+          if-no-files-found: error
+
+      - name: Publish signed Release APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET_PATH: ${{ steps.verify_apk.outputs.asset_path }}
+          APP_VERSION_NAME: ${{ steps.verify_apk.outputs.app_version_name }}
+          APP_VERSION_CODE: ${{ steps.verify_apk.outputs.app_version_code }}
+          CERT_SHA256: ${{ steps.release_keystore.outputs.cert_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          RELEASE_TAG="store-v${APP_VERSION_NAME}"
+          RELEASE_TITLE="ChatVibe v${APP_VERSION_NAME} (Store Release APK)"
+          NOTES_FILE="$(mktemp)"
+          cat <<EOF > "$NOTES_FILE"
+          Store-ready signed **Release APK** for Amazon Appstore, Samsung Galaxy Store, Indus Appstore, and direct distribution.
+
+          - **Version:** ${APP_VERSION_NAME} (versionCode ${APP_VERSION_CODE})
+          - **Build type:** Release (non-debuggable)
+          - **Signing SHA-256:** \`${CERT_SHA256:-unknown}\`
+          - **Note:** Amazon Appstore & Google Play review \`REQUEST_INSTALL_PACKAGES\`; keep it only if you distribute outside those stores.
+          EOF
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$ASSET_PATH" --clobber
+            gh release edit "$RELEASE_TAG" --title "$RELEASE_TITLE" --notes-file "$NOTES_FILE" --target "$GITHUB_SHA" --draft=false --prerelease=false
+          else
+            gh release create "$RELEASE_TAG" "$ASSET_PATH" --title "$RELEASE_TITLE" --target "$GITHUB_SHA" --notes-file "$NOTES_FILE" --latest=false
+          fi
