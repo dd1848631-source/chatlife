@@ -1089,4 +1089,93 @@ class ChatVibeViewModel(application: Application) : AndroidViewModel(application
             _toastMessage.tryEmit("Watch history cleared")
         }
     }
+
+    val dataSaverEnabled: StateFlow<Boolean> = prefsRepo.dataSaverEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
+    val userNoteText: StateFlow<String> = prefsRepo.userNoteText
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "")
+
+    init {
+        viewModelScope.launch {
+            prefsRepo.dataSaverEnabled.collect { enabled ->
+                com.example.data.reels.ReelVideoCacheManager.isDataSaverEnabled = enabled
+            }
+        }
+    }
+
+    fun setDataSaverEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            com.example.data.reels.ReelVideoCacheManager.isDataSaverEnabled = enabled
+            prefsRepo.setDataSaverEnabled(enabled)
+            _toastMessage.tryEmit(
+                if (enabled) "Data Saver ON: Low data + smart offline reel cache"
+                else "Data Saver OFF: Standard streaming + 3-reel offline pre-cache"
+            )
+        }
+    }
+
+    fun setUserNoteText(note: String) {
+        viewModelScope.launch {
+            prefsRepo.setUserNoteText(note)
+            if (note.isNotBlank()) {
+                _toastMessage.tryEmit("Note updated!")
+            } else {
+                _toastMessage.tryEmit("Note cleared.")
+            }
+        }
+    }
+
+    fun observePostComments(postId: String): Flow<List<com.example.data.model.PostCommentUiItem>> {
+        val uid = currentUserId.value ?: return flowOf(emptyList())
+        return chatRepo.observePostComments(postId, uid)
+    }
+
+    fun addPostComment(postId: String, text: String) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            chatRepo.addPostComment(postId, uid, text)
+                .onFailure { _toastMessage.tryEmit(it.message ?: "Could not add comment") }
+        }
+    }
+
+    fun deletePostComment(commentId: String) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            chatRepo.deleteOwnPostComment(commentId, uid)
+        }
+    }
+
+    fun sharePostToChat(conversationId: String, postItem: PostUiItem) {
+        val uid = currentUserId.value ?: return
+        viewModelScope.launch {
+            val preview = buildString {
+                append("📸 Post by @${postItem.authorUsername}")
+                if (postItem.post.caption.isNotBlank()) {
+                    append("\n${postItem.post.caption.take(140)}")
+                }
+            }
+            val mediaRef = postItem.post.imagePath.takeIf { it.isNotBlank() }
+            val isRemote = mediaRef?.startsWith("http") == true
+            val res = if (!isRemote && mediaRef != null) {
+                chatRepo.sendMessage(
+                    conversationId = conversationId,
+                    senderId = uid,
+                    type = MessageType.IMAGE,
+                    text = preview,
+                    localMediaPath = mediaRef
+                )
+            } else {
+                chatRepo.sendMessage(
+                    conversationId = conversationId,
+                    senderId = uid,
+                    type = MessageType.TEXT,
+                    text = if (mediaRef != null) "$preview\n$mediaRef" else preview
+                )
+            }
+            res.onSuccess { _toastMessage.tryEmit("Post sent to chat!") }
+                .onFailure { _toastMessage.tryEmit(it.message ?: "Could not send post") }
+        }
+    }
 }
+

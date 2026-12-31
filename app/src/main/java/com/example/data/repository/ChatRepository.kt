@@ -13,6 +13,8 @@ import com.example.data.model.MessageEntity
 import com.example.data.model.MessageReactionEntity
 import com.example.data.model.MessageType
 import com.example.data.model.MessageUiItem
+import com.example.data.model.PostCommentEntity
+import com.example.data.model.PostCommentUiItem
 import com.example.data.model.PostEntity
 import com.example.data.model.PostLikeEntity
 import com.example.data.model.PostUiItem
@@ -780,19 +782,23 @@ class ChatRepository(
         combine(
             dao.observeAllPosts(),
             dao.observeAllPostLikes(),
+            dao.observeAllPostComments(),
             dao.observeAllUsers()
-        ) { posts, likes, users ->
+        ) { posts, likes, comments, users ->
             val usersById = users.associateBy { it.id }
             val likesByPost = likes.groupBy { it.postId }
+            val commentsByPost = comments.groupBy { it.postId }
             val userPosts = posts.map { post ->
                 val author = usersById[post.authorUserId]
                 val postLikes = likesByPost[post.id].orEmpty()
+                val postComments = commentsByPost[post.id].orEmpty()
                 PostUiItem(
                     post = post,
                     authorName = author?.displayName ?: "Creator",
                     authorUsername = author?.username ?: "chatvibe",
                     authorPhotoUri = author?.photoUri,
                     likeCount = postLikes.size,
+                    commentCount = postComments.size,
                     isLikedByMe = postLikes.any { it.userId == currentUserId },
                     isMine = post.authorUserId == currentUserId,
                     isAuto = false
@@ -800,12 +806,14 @@ class ChatRepository(
             }
             val autoPosts = FeedCatalog.buildPostEntities(isHindi, sessionSeed).map { (entity, tpl) ->
                 val postLikes = likesByPost[entity.id].orEmpty()
+                val postComments = commentsByPost[entity.id].orEmpty()
                 PostUiItem(
                     post = entity,
                     authorName = tpl.creatorName,
                     authorUsername = tpl.creatorUsername,
                     authorPhotoUri = null,
                     likeCount = tpl.baseLikes + postLikes.size,
+                    commentCount = postComments.size,
                     isLikedByMe = postLikes.any { it.userId == currentUserId },
                     isMine = false,
                     location = tpl.location,
@@ -813,6 +821,54 @@ class ChatRepository(
                 )
             }
             userPosts + autoPosts
+        }
+
+    fun observePostComments(postId: String, currentUserId: String): Flow<List<PostCommentUiItem>> =
+        combine(
+            dao.observePostComments(postId),
+            dao.observeAllUsers()
+        ) { comments, users ->
+            val usersById = users.associateBy { it.id }
+            comments.map { comment ->
+                val author = usersById[comment.authorUserId]
+                PostCommentUiItem(
+                    comment = comment,
+                    authorName = author?.displayName ?: "Member",
+                    authorUsername = author?.username ?: "user",
+                    authorPhotoUri = author?.photoUri,
+                    isMine = comment.authorUserId == currentUserId
+                )
+            }
+        }
+
+    suspend fun addPostComment(postId: String, authorUserId: String, text: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                val clean = text.trim()
+                require(clean.isNotEmpty()) { "Comment cannot be empty." }
+                dao.insertPostComment(
+                    PostCommentEntity(
+                        id = "pcmt_${UUID.randomUUID()}",
+                        postId = postId,
+                        authorUserId = authorUserId,
+                        text = clean.take(300),
+                        createdAtMs = System.currentTimeMillis()
+                    )
+                )
+                Result.success(Unit)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun deleteOwnPostComment(commentId: String, authorUserId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                dao.deleteOwnPostComment(commentId, authorUserId)
+                Result.success(Unit)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
         }
 
     // Stories (user 24h Room stories first, followed by curated creator stories)

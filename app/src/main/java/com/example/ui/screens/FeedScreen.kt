@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddBox
@@ -88,12 +89,19 @@ import com.example.data.model.ReelUiItem
 import com.example.data.model.StoryUiItem
 import com.example.data.reels.ReelSong
 import com.example.data.reels.SongCatalog
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.ConversationListItem
+import com.example.data.model.PostCommentUiItem
 import com.example.ui.components.ChatVibeBrandLogo
+import com.example.ui.components.PostCommentsSheet
+import com.example.ui.components.PostShareSheet
 import com.example.ui.components.PremiumGoldBadge
 import com.example.ui.components.PremiumGoldBrush
 import com.example.ui.components.UserAvatar
 import com.example.ui.i18n.LocalStrings
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import java.io.File
 
 @Composable
@@ -125,7 +133,12 @@ fun FeedScreen(
     onOpenCamera: (StudioMediaTarget) -> Unit = {},
     onLogStoryViewed: (com.example.data.model.StoryUiItem) -> Unit = {},
     premium: PremiumSettings = PremiumSettings(),
-    onOpenPremium: () -> Unit = {}
+    onOpenPremium: () -> Unit = {},
+    conversations: List<ConversationListItem> = emptyList(),
+    onObservePostComments: (String) -> Flow<List<PostCommentUiItem>> = { flowOf(emptyList()) },
+    onAddPostComment: (postId: String, text: String) -> Unit = { _, _ -> },
+    onDeletePostComment: (String) -> Unit = {},
+    onSharePostToChat: (conversationId: String, postItem: PostUiItem) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val strings = LocalStrings.current
@@ -142,6 +155,8 @@ fun FeedScreen(
     var activeCreator by remember { mutableStateOf<Pair<String, String>?>(null) } // name to username
     var activeSong by remember { mutableStateOf<ReelSong?>(null) }
     var activeReelViewer by remember { mutableStateOf<ReelUiItem?>(null) }
+    var activeCommentsPost by remember { mutableStateOf<PostUiItem?>(null) }
+    var activeSharePost by remember { mutableStateOf<PostUiItem?>(null) }
 
     // Group stories per creator while preserving order (your stories first)
     val myStories = remember(stories) { stories.filter { it.isMine } }
@@ -343,18 +358,8 @@ fun FeedScreen(
                         onToggleSave = { onToggleSavePost(postItem.post.id) },
                         onOpenSong = { song -> activeSong = song },
                         onDelete = { onDeletePost(postItem.post.id) },
-                        onShare = {
-                            val shareText = buildString {
-                                append("Check out @${postItem.authorUsername}'s post on ChatVibe")
-                                if (postItem.post.caption.isNotBlank()) append(": ${postItem.post.caption}")
-                                if (FeedCatalog.isRemoteMedia(postItem.post.imagePath)) append("\n${postItem.post.imagePath}")
-                            }
-                            val intent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, shareText)
-                            }
-                            runCatching { context.startActivity(Intent.createChooser(intent, "Share Post")) }
-                        }
+                        onOpenComments = { activeCommentsPost = postItem },
+                        onShare = { activeSharePost = postItem }
                     )
                 }
             }
@@ -476,6 +481,41 @@ fun FeedScreen(
             }
         )
     }
+
+    activeCommentsPost?.let { postItem ->
+        val comments by remember(postItem.post.id) {
+            onObservePostComments(postItem.post.id)
+        }.collectAsStateWithLifecycle(initialValue = emptyList())
+        PostCommentsSheet(
+            comments = comments,
+            onDismiss = { activeCommentsPost = null },
+            onAddComment = { text -> onAddPostComment(postItem.post.id, text) },
+            onDeleteComment = onDeletePostComment
+        )
+    }
+
+    activeSharePost?.let { postItem ->
+        PostShareSheet(
+            conversations = conversations,
+            onDismiss = { activeSharePost = null },
+            onSendToChat = { convId ->
+                onSharePostToChat(convId, postItem)
+                activeSharePost = null
+            },
+            onShareExternal = {
+                val shareText = buildString {
+                    append("Check out @${postItem.authorUsername}'s post on ChatVibe")
+                    if (postItem.post.caption.isNotBlank()) append(": ${postItem.post.caption}")
+                    if (FeedCatalog.isRemoteMedia(postItem.post.imagePath)) append("\n${postItem.post.imagePath}")
+                }
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, shareText)
+                }
+                runCatching { context.startActivity(Intent.createChooser(intent, "Share Post")) }
+            }
+        )
+    }
 }
 
 @Composable
@@ -573,6 +613,7 @@ private fun InstagramFeedPostCard(
     onToggleSave: () -> Unit,
     onOpenSong: (ReelSong) -> Unit,
     onDelete: () -> Unit,
+    onOpenComments: () -> Unit = {},
     onShare: () -> Unit
 ) {
     val song = remember(item.post.songId) { SongCatalog.byId(item.post.songId) }
@@ -739,6 +780,12 @@ private fun InstagramFeedPostCard(
                 )
             }
             IconButton(
+                onClick = onOpenComments,
+                modifier = Modifier.size(48.dp).testTag("post_comment_${item.post.id}")
+            ) {
+                Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "Comments", modifier = Modifier.size(24.dp))
+            }
+            IconButton(
                 onClick = onShare,
                 modifier = Modifier.size(48.dp)
             ) {
@@ -782,6 +829,14 @@ private fun InstagramFeedPostCard(
                     maxLines = if (captionExpanded) 8 else 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.clickable { captionExpanded = !captionExpanded }
+                )
+            }
+            if (item.commentCount > 0) {
+                Text(
+                    text = "View all ${item.commentCount} comments",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clickable(onClick = onOpenComments).padding(vertical = 2.dp)
                 )
             }
             Text(

@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddAPhoto
+import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -63,6 +64,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -73,6 +75,7 @@ import com.example.data.model.PremiumCatalog
 import com.example.data.model.PremiumPlan
 import com.example.data.model.PremiumSettings
 import com.example.ui.components.ChatVibeBrandLogo
+import com.example.ui.components.CustomShortcutHelper
 import com.example.ui.components.PremiumGoldBrush
 
 @Composable
@@ -92,6 +95,7 @@ fun PremiumScreen(
     onOpenThemeStore: () -> Unit,
     onShowMessage: (String) -> Unit
 ) {
+    val context = LocalContext.current
     var selectedPlanId by remember(premium.planId) {
         mutableStateOf(premium.planId.ifBlank { "popular_79" })
     }
@@ -331,6 +335,39 @@ fun PremiumScreen(
                                         Text("Reset")
                                     }
                                 }
+                            }
+
+                            if (premium.isActive && premium.hasCustomIcon) {
+                                OutlinedButton(
+                                    onClick = {
+                                        CustomShortcutHelper.pinCustomIconShortcut(
+                                            context = context,
+                                            label = appName,
+                                            imagePath = premium.customBrandIconPath
+                                        ) { _, msg ->
+                                            onShowMessage(msg)
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("premium_pin_home_icon_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AddToHomeScreen,
+                                        contentDescription = null,
+                                        tint = Color(0xFFFFB300),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Home Screen par Lagao (Bahar Icon)", fontWeight = FontWeight.Bold)
+                                }
+                                Text(
+                                    text = "Note: Android security rules ke karan main app-drawer icon ko gallery photo se auto-replace nahi kiya ja sakta. Upar wale button se aapka custom photo real Home-Screen shortcut icon bankar bahar lag jayega, aur app splash + header mein bhi dikhega!",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }

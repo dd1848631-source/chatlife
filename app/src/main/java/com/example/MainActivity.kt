@@ -154,6 +154,8 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
     val archivedStories by viewModel.archivedStories.collectAsStateWithLifecycle()
     val watchHistory by viewModel.watchHistory.collectAsStateWithLifecycle()
     val premiumSettings by viewModel.premiumSettings.collectAsStateWithLifecycle()
+    val dataSaverEnabled by viewModel.dataSaverEnabled.collectAsStateWithLifecycle()
+    val userNoteText by viewModel.userNoteText.collectAsStateWithLifecycle()
     var showIndianMusicExplorer by remember { mutableStateOf(false) }
     var cameraTarget by remember { mutableStateOf(StudioMediaTarget.STORY) }
     var editorRequest by remember {
@@ -236,6 +238,7 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                 ) {
                     composable(ChatVibeRoutes.SPLASH) {
                         SplashScreen(
+                            customBrandIconPath = if (premiumSettings.isActive) premiumSettings.customBrandIconPath else null,
                             onFinished = {
                                 val target = if (!currentUserId.isNullOrBlank()) ChatVibeRoutes.HOME else ChatVibeRoutes.WELCOME
                                 navController.navigate(target) {
@@ -340,6 +343,9 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                             onOpenSetupInfo = { showSetupInfoDialog = true },
                             premium = premiumSettings,
                             onOpenPremium = { navController.navigate(ChatVibeRoutes.PREMIUM) },
+                            userNoteText = userNoteText,
+                            onUpdateUserNote = viewModel::setUserNoteText,
+                            onShowMessage = viewModel::emitToast,
                             feedTabContent = {
                                 FeedScreen(
                                     currentUser = currentUser,
@@ -393,7 +399,12 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                                         navController.navigate(ChatVibeRoutes.EFFECTS_CAMERA)
                                     },
                                     premium = premiumSettings,
-                                    onOpenPremium = { navController.navigate(ChatVibeRoutes.PREMIUM) }
+                                    onOpenPremium = { navController.navigate(ChatVibeRoutes.PREMIUM) },
+                                    conversations = conversations,
+                                    onObservePostComments = viewModel::observePostComments,
+                                    onAddPostComment = viewModel::addPostComment,
+                                    onDeletePostComment = viewModel::deletePostComment,
+                                    onSharePostToChat = viewModel::sharePostToChat
                                 )
                             },
                             reelsTabContent = {
@@ -453,7 +464,8 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                                             mediaPath = reelItem.reel.videoPath
                                         )
                                     },
-                                    onRefreshReels = viewModel::refreshReels
+                                    onRefreshReels = viewModel::refreshReels,
+                                    dataSaverEnabled = dataSaverEnabled
                                 )
                             },
                             searchTabContent = {
@@ -477,7 +489,9 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                                         }
                                     },
                                     onJumpToReels = { selectedHomeTab = HomeTab.REELS },
-                                    onShowMessage = viewModel::emitToast
+                                    onShowMessage = viewModel::emitToast,
+                                    currentUsername = currentUser?.username.orEmpty().ifBlank { "chatvibe" },
+                                    currentDisplayName = currentUser?.displayName.orEmpty()
                                 )
                             },
                             profileTabContent = {
@@ -528,7 +542,10 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                                         }
                                     },
                                     premium = premiumSettings,
-                                    onOpenPremium = { navController.navigate(ChatVibeRoutes.PREMIUM) }
+                                    onOpenPremium = { navController.navigate(ChatVibeRoutes.PREMIUM) },
+                                    archivedStories = archivedStories,
+                                    onOpenStoryArchive = { navController.navigate(ChatVibeRoutes.STORY_ARCHIVE) },
+                                    onShowMessage = viewModel::emitToast
                                 )
                             }
                         )
@@ -728,7 +745,12 @@ fun ChatVibeRootApp(viewModel: ChatVibeViewModel = viewModel()) {
                             archivedStoriesCount = archivedStories.size,
                             watchHistoryCount = watchHistory.size,
                             premium = premiumSettings,
-                            onOpenPremium = { navController.navigate(ChatVibeRoutes.PREMIUM) }
+                            onOpenPremium = { navController.navigate(ChatVibeRoutes.PREMIUM) },
+                            dataSaverEnabled = dataSaverEnabled,
+                            onToggleDataSaver = viewModel::setDataSaverEnabled,
+                            currentUsername = currentUser?.username.orEmpty().ifBlank { "chatvibe" },
+                            currentDisplayName = currentUser?.displayName.orEmpty(),
+                            onShowMessage = viewModel::emitToast
                         )
                     }
 

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
@@ -75,6 +76,7 @@ import com.example.data.reels.SongCatalog
 import com.example.data.reels.SongClipSelection
 import com.example.data.search.LocationCatalog
 import com.example.data.search.PlaceLocation
+import com.example.ui.components.InviteContactsSheet
 import com.example.ui.components.MusicClipTrimmerSheet
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.rememberSongPlayerState
@@ -97,7 +99,8 @@ private data class SearchPersonItem(
     val photoUri: String?,
     val isLocalAccount: Boolean,
     val userId: String? = null,
-    val isVerified: Boolean = false
+    val isVerified: Boolean = false,
+    val email: String = ""
 )
 
 /**
@@ -119,7 +122,9 @@ fun UniversalSearchScreen(
     onToggleFollowCreator: (String) -> Unit,
     onOpenDirectChat: (String) -> Unit,
     onJumpToReels: () -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    currentUsername: String = "chatvibe",
+    currentDisplayName: String = ""
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
@@ -133,6 +138,7 @@ fun UniversalSearchScreen(
     var trimTargetSong by remember { mutableStateOf<ReelSong?>(null) }
     var activeSongDetail by remember { mutableStateOf<ReelSong?>(null) }
     var selectedPlace by remember { mutableStateOf<PlaceLocation?>(null) }
+    var showInviteSheet by remember { mutableStateOf(false) }
 
     // Debounced live song search (full tracks prioritized!)
     LaunchedEffect(query, activeScope) {
@@ -159,16 +165,17 @@ fun UniversalSearchScreen(
     val allPeople = remember(allUsers, reels, posts) {
         val map = LinkedHashMap<String, SearchPersonItem>()
         allUsers.forEach { u ->
-            val key = u.username.lowercase()
+            val key = u.username.trim().lowercase()
             map[key] = SearchPersonItem(
                 key = "user_${u.id}",
                 displayName = u.displayName,
                 username = u.username,
-                bio = u.bio.ifBlank { "ChatVibe member" },
+                bio = u.bio.ifBlank { "ChatVibe member on this device" },
                 photoUri = u.photoUri,
                 isLocalAccount = true,
                 userId = u.id,
-                isVerified = false
+                isVerified = false,
+                email = u.email
             )
         }
         reels.forEach { r ->
@@ -205,12 +212,17 @@ fun UniversalSearchScreen(
     val cleanQ = remember(query) { query.trim().lowercase().removePrefix("@") }
 
     val matchedPeople = remember(allPeople, cleanQ) {
-        if (cleanQ.isEmpty()) allPeople.take(12)
-        else allPeople.filter {
-            it.username.lowercase().contains(cleanQ) ||
-                it.displayName.lowercase().contains(cleanQ) ||
-                it.bio.lowercase().contains(cleanQ)
+        val list = if (cleanQ.isEmpty()) {
+            allPeople
+        } else {
+            allPeople.filter {
+                it.username.lowercase().contains(cleanQ) ||
+                    it.displayName.lowercase().contains(cleanQ) ||
+                    it.bio.lowercase().contains(cleanQ) ||
+                    it.email.lowercase().contains(cleanQ)
+            }
         }
+        list.sortedByDescending { it.isLocalAccount }
     }
 
     val matchedReels = remember(reels, cleanQ, selectedPlace) {
@@ -461,12 +473,64 @@ fun UniversalSearchScreen(
                     }
                 }
 
-                // IDs / People Section
-                if ((activeScope == SearchScope.ALL || activeScope == SearchScope.IDS) && selectedPlace == null && matchedPeople.isNotEmpty()) {
+                // IDs / People Section (ALL created accounts shown first, never truncated when searching!)
+                if ((activeScope == SearchScope.ALL || activeScope == SearchScope.IDS) && selectedPlace == null) {
                     item(key = "people_header") {
-                        SearchSectionTitle("IDs & Creators", Icons.Rounded.Person, matchedPeople.size)
+                        SearchSectionTitle("IDs & Members", Icons.Rounded.Person, matchedPeople.size)
                     }
-                    items(matchedPeople.take(if (activeScope == SearchScope.IDS) 30 else 4), key = { it.key }) { person ->
+                    if (activeScope == SearchScope.IDS) {
+                        item(key = "invite_contacts_banner") {
+                            Surface(
+                                onClick = { showInviteSheet = true },
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                                modifier = Modifier.fillMaxWidth().testTag("search_invite_contacts_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.PersonAdd,
+                                            contentDescription = "Invite Contacts",
+                                            tint = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Invite Contacts to ChatVibe",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                        Text(
+                                            text = "Is phone ke sabhi accounts neeche dikhenge. Doosre phone ke doston ko invite bhejein!",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.84f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    val visiblePeople = when {
+                        activeScope == SearchScope.IDS -> matchedPeople
+                        cleanQ.isNotEmpty() -> matchedPeople
+                        else -> {
+                            val locals = matchedPeople.filter { it.isLocalAccount }
+                            val creators = matchedPeople.filterNot { it.isLocalAccount }.take(4)
+                            (locals + creators)
+                        }
+                    }
+                    items(visiblePeople, key = { it.key }) { person ->
                         val isFollowing = person.username in followedCreators
                         Surface(
                             onClick = {
@@ -720,15 +784,34 @@ fun UniversalSearchScreen(
                             Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text("No matches for \"$query\"", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(
-                                "Try searching a song name, @username, reel topic, or Indian city.",
+                                "Try searching a song name, @username, email, reel topic, or Indian city.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Spacer(Modifier.height(6.dp))
+                            androidx.compose.material3.Button(
+                                onClick = { showInviteSheet = true },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Invite Contacts")
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showInviteSheet) {
+        InviteContactsSheet(
+            myUsername = currentUsername,
+            myDisplayName = currentDisplayName,
+            onDismiss = { showInviteSheet = false },
+            onShowMessage = onShowMessage
+        )
     }
 
     trimTargetSong?.let { target ->

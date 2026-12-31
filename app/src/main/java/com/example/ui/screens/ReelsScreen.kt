@@ -98,6 +98,7 @@ import com.example.data.reels.IndianCategory
 import com.example.data.reels.IndianMusicApi
 import com.example.data.reels.NetworkMonitor
 import com.example.data.reels.ReelSong
+import com.example.data.reels.ReelVideoCacheManager
 import com.example.data.reels.SongCatalog
 import com.example.ui.components.KeyboardFontRegistry
 import com.example.ui.components.ReelVideoPlayer
@@ -150,7 +151,8 @@ fun ReelsScreen(
     onOpenMusicExplorer: () -> Unit = {},
     onOpenCamera: (StudioMediaTarget) -> Unit = {},
     onLogReelWatched: (ReelUiItem) -> Unit = {},
-    onRefreshReels: () -> Unit = {}
+    onRefreshReels: () -> Unit = {},
+    dataSaverEnabled: Boolean = false
 ) {
     val strings = LocalStrings.current
     val context = LocalContext.current
@@ -271,9 +273,18 @@ fun ReelsScreen(
                 pendingJumpReelId = null
             }
 
-            LaunchedEffect(pagerState.currentPage, displayedReels.size, selectedFilter) {
+            LaunchedEffect(pagerState.currentPage, displayedReels.size, selectedFilter, dataSaverEnabled) {
                 displayedReels.getOrNull(pagerState.currentPage)?.let { currentItem ->
                     onLogReelWatched(currentItem)
+                }
+                // Pre-cache current + next 2–3 reels on disk so videos play even when network turns OFF
+                val upcomingUrls = (pagerState.currentPage..(pagerState.currentPage + 3))
+                    .mapNotNull { idx -> displayedReels.getOrNull(idx)?.reel?.videoPath }
+                if (upcomingUrls.isNotEmpty()) {
+                    ReelVideoCacheManager.prefetch(
+                        urls = upcomingUrls,
+                        maxCount = if (dataSaverEnabled) 2 else 4
+                    )
                 }
                 if (selectedFilter == ReelFeedFilter.FOR_YOU &&
                     displayedReels.isNotEmpty() &&
@@ -706,6 +717,10 @@ private fun InstagramReelPage(
     var showMuteIndicator by remember { mutableStateOf(false) }
     var captionExpanded by remember { mutableStateOf(false) }
     var progress by remember(item.reel.id) { mutableFloatStateOf(0f) }
+    val cacheVersion by ReelVideoCacheManager.cacheVersion.collectAsStateWithLifecycle()
+    var isOfflineReady by remember(item.reel.id, item.reel.videoPath, cacheVersion) {
+        mutableStateOf(ReelVideoCacheManager.isCached(item.reel.videoPath))
+    }
 
     val isRemote = remember(item.reel.videoPath) { AutoReelsCatalog.isRemoteVideo(item.reel.videoPath) }
     val videoFile = remember(item.reel.videoPath, isRemote) {
@@ -795,6 +810,7 @@ private fun InstagramReelPage(
                 },
                 onCompleted = { if (autoScrollEnabled) onAutoScrollNext() },
                 onProgress = { progress = it },
+                onCachedStateChange = { isOfflineReady = it },
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -1051,6 +1067,21 @@ private fun InstagramReelPage(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                    if (isOfflineReady) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFF10B981).copy(alpha = 0.28f),
+                            modifier = Modifier.border(0.8.dp, Color(0xFF34D399).copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                        ) {
+                            Text(
+                                text = "Offline Ready",
+                                color = Color(0xFFD1FAE5),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                             )
                         }
                     }

@@ -10,6 +10,7 @@ import com.example.data.model.ConversationEntity
 import com.example.data.model.ConversationMemberEntity
 import com.example.data.model.MessageEntity
 import com.example.data.model.MessageReactionEntity
+import com.example.data.model.PostCommentEntity
 import com.example.data.model.PostEntity
 import com.example.data.model.PostLikeEntity
 import com.example.data.model.ReelCommentEntity
@@ -244,6 +245,21 @@ interface ChatVibeDao {
 
     @Query("DELETE FROM post_likes WHERE postId = :postId")
     suspend fun deleteLikesForPost(postId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPostComment(comment: PostCommentEntity)
+
+    @Query("SELECT * FROM post_comments WHERE postId = :postId ORDER BY createdAtMs ASC")
+    fun observePostComments(postId: String): Flow<List<PostCommentEntity>>
+
+    @Query("SELECT * FROM post_comments")
+    fun observeAllPostComments(): Flow<List<PostCommentEntity>>
+
+    @Query("DELETE FROM post_comments WHERE id = :commentId AND authorUserId = :authorUserId")
+    suspend fun deleteOwnPostComment(commentId: String, authorUserId: String): Int
+
+    @Query("DELETE FROM post_comments WHERE postId = :postId")
+    suspend fun deleteCommentsForPost(postId: String)
 
     // Stories (Instagram-style 24h stories)
     @Insert(onConflict = OnConflictStrategy.REPLACE)

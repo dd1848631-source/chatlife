@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.data.reels.ReelVideoCacheManager
 import kotlinx.coroutines.delay
 
 /**
@@ -41,9 +42,27 @@ fun ReelVideoPlayer(
     onError: () -> Unit,
     onCompleted: () -> Unit,
     onProgress: (Float) -> Unit,
+    onCachedStateChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val remoteUrlString = remember(videoUri, isRemote) {
+        if (isRemote) videoUri.toString() else ""
+    }
+    val cachedLocalFile = remember(remoteUrlString, isRemote, retryToken) {
+        if (isRemote) ReelVideoCacheManager.getCachedFile(remoteUrlString) else null
+    }
+    val effectiveUri = remember(videoUri, cachedLocalFile) {
+        if (cachedLocalFile != null) Uri.fromFile(cachedLocalFile) else videoUri
+    }
+    val effectiveIsRemote = isRemote && cachedLocalFile == null
+
+    LaunchedEffect(cachedLocalFile, isRemote, remoteUrlString) {
+        onCachedStateChange(!isRemote || cachedLocalFile != null)
+        if (isRemote && cachedLocalFile == null && remoteUrlString.isNotBlank()) {
+            ReelVideoCacheManager.ensureCached(remoteUrlString)
+        }
+    }
 
     val latestShouldPlay by rememberUpdatedState(shouldPlay)
     val latestIsMuted by rememberUpdatedState(isMuted)
@@ -54,12 +73,12 @@ fun ReelVideoPlayer(
     val latestOnCompleted by rememberUpdatedState(onCompleted)
     val latestOnProgress by rememberUpdatedState(onProgress)
 
-    var mediaPlayer by remember(videoUri, retryToken) { mutableStateOf<MediaPlayer?>(null) }
-    var isPrepared by remember(videoUri, retryToken) { mutableStateOf(false) }
-    var isBufferingState by remember(videoUri, retryToken) { mutableStateOf(true) }
-    var textureViewRef by remember(videoUri, retryToken) { mutableStateOf<TextureView?>(null) }
-    var videoWidth by remember(videoUri, retryToken) { mutableStateOf(0) }
-    var videoHeight by remember(videoUri, retryToken) { mutableStateOf(0) }
+    var mediaPlayer by remember(effectiveUri, retryToken) { mutableStateOf<MediaPlayer?>(null) }
+    var isPrepared by remember(effectiveUri, retryToken) { mutableStateOf(false) }
+    var isBufferingState by remember(effectiveUri, retryToken) { mutableStateOf(true) }
+    var textureViewRef by remember(effectiveUri, retryToken) { mutableStateOf<TextureView?>(null) }
+    var videoWidth by remember(effectiveUri, retryToken) { mutableStateOf(0) }
+    var videoHeight by remember(effectiveUri, retryToken) { mutableStateOf(0) }
 
     fun applyCenterCrop(view: TextureView, vw: Int, vh: Int) {
         val viewW = view.width.toFloat()
@@ -134,9 +153,9 @@ fun ReelVideoPlayer(
     }
 
     // Buffering watchdog: never let a slow/stalled network spin indefinitely
-    LaunchedEffect(shouldPlay, isActive, isBufferingState, videoUri, retryToken) {
+    LaunchedEffect(shouldPlay, isActive, isBufferingState, effectiveUri, retryToken) {
         if (shouldPlay && isActive && isBufferingState) {
-            delay(if (isRemote) 12_000L else 6_000L)
+            delay(if (effectiveIsRemote) 12_000L else 6_000L)
             if (isBufferingState && latestShouldPlay) {
                 isBufferingState = false
                 latestOnBuffering(false)
@@ -159,7 +178,7 @@ fun ReelVideoPlayer(
     }
 
     // Release native MediaPlayer deterministically
-    DisposableEffect(videoUri, retryToken) {
+    DisposableEffect(effectiveUri, retryToken) {
         onDispose {
             isPrepared = false
             val mp = mediaPlayer
@@ -201,14 +220,14 @@ fun ReelVideoPlayer(
                                     .build()
                             )
                             player.setSurface(surface)
-                            if (isRemote) {
+                            if (effectiveIsRemote) {
                                 player.setDataSource(
                                     context,
-                                    videoUri,
+                                    effectiveUri,
                                     mapOf("User-Agent" to "ChatVibe/1.0")
                                 )
                             } else {
-                                player.setDataSource(context, videoUri)
+                                player.setDataSource(context, effectiveUri)
                             }
                             player.setOnVideoSizeChangedListener { _, w, h ->
                                 videoWidth = w

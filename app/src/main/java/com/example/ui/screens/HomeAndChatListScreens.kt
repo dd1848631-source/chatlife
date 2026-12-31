@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -92,6 +94,7 @@ import com.example.data.model.PremiumSettings
 import com.example.data.model.PrivacySettings
 import com.example.data.model.PublicUserProfile
 import com.example.ui.components.ChatVibeBrandLogo
+import com.example.ui.components.InviteContactsSheet
 import com.example.ui.components.LocalModeNoticeBanner
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VibeWallpaperBackground
@@ -126,6 +129,9 @@ fun HomeScreen(
     onOpenSetupInfo: () -> Unit,
     premium: PremiumSettings = PremiumSettings(),
     onOpenPremium: () -> Unit = {},
+    userNoteText: String = "",
+    onUpdateUserNote: (String) -> Unit = {},
+    onShowMessage: (String) -> Unit = {},
     feedTabContent: @Composable () -> Unit,
     reelsTabContent: @Composable () -> Unit,
     searchTabContent: @Composable () -> Unit,
@@ -227,7 +233,13 @@ fun HomeScreen(
                                 onOpenSettings = onOpenSettings,
                                 onOpenSetupInfo = onOpenSetupInfo,
                                 premium = premium,
-                                onOpenPremium = onOpenPremium
+                                onOpenPremium = onOpenPremium,
+                                currentUser = currentUser,
+                                allUsers = allUsers,
+                                userNoteText = userNoteText,
+                                onUpdateUserNote = onUpdateUserNote,
+                                onOpenDirectChat = { uid -> onOpenDirectChat(uid) },
+                                onShowMessage = onShowMessage
                             )
                             HomeTab.FEED -> feedTabContent()
                             HomeTab.REELS -> reelsTabContent()
@@ -284,10 +296,19 @@ private fun ChatListTab(
     onOpenSettings: () -> Unit,
     onOpenSetupInfo: () -> Unit,
     premium: PremiumSettings = PremiumSettings(),
-    onOpenPremium: () -> Unit = {}
+    onOpenPremium: () -> Unit = {},
+    currentUser: PublicUserProfile? = null,
+    allUsers: List<PublicUserProfile> = emptyList(),
+    userNoteText: String = "",
+    onUpdateUserNote: (String) -> Unit = {},
+    onOpenDirectChat: (String) -> Unit = {},
+    onShowMessage: (String) -> Unit = {}
 ) {
     val strings = LocalStrings.current
     var searchQuery by remember { mutableStateOf("") }
+    var showInviteSheet by remember { mutableStateOf(false) }
+    var showNoteDialog by remember { mutableStateOf(false) }
+    var noteDraft by remember(userNoteText) { mutableStateOf(userNoteText) }
 
     val filtered = remember(items, searchQuery) {
         val q = searchQuery.trim().lowercase()
@@ -332,6 +353,9 @@ private fun ChatListTab(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { showInviteSheet = true }, modifier = Modifier.testTag("home_invite_button")) {
+                    Icon(Icons.Rounded.PersonAdd, contentDescription = "Invite friends", tint = MaterialTheme.colorScheme.primary)
+                }
                 IconButton(onClick = onOpenPremium, modifier = Modifier.testTag("home_premium_button")) {
                     Icon(Icons.Rounded.WorkspacePremium, contentDescription = "ChatVibe Premium", tint = Color(0xFFFFB300))
                 }
@@ -340,6 +364,76 @@ private fun ChatListTab(
                 }
                 IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("home_settings_button")) {
                     Icon(Icons.Rounded.Settings, contentDescription = strings.settings, tint = MaterialTheme.colorScheme.onBackground)
+                }
+            }
+        }
+
+        // Instagram-style Notes & Active Members tray
+        if (!isGroupTab) {
+            Spacer(Modifier.height(10.dp))
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(end = 6.dp)
+            ) {
+                item(key = "my_note_tile") {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .width(72.dp)
+                            .clickable {
+                                noteDraft = userNoteText
+                                showNoteDialog = true
+                            }
+                            .testTag("chat_my_note_tile")
+                    ) {
+                        Box(contentAlignment = Alignment.TopCenter) {
+                            Box(modifier = Modifier.padding(top = 14.dp)) {
+                                UserAvatar(
+                                    name = currentUser?.displayName ?: "You",
+                                    photoUri = currentUser?.photoUri,
+                                    size = 54.dp,
+                                    showOnlineBadge = false
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shadowElevation = 2.dp
+                            ) {
+                                Text(
+                                    text = userNoteText.ifBlank { "Note..." },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Your note",
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1
+                        )
+                    }
+                }
+                items(allUsers.filter { it.id != currentUser?.id }.take(12), key = { "active_${it.id}" }) { u ->
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.width(68.dp).clickable { onOpenDirectChat(u.id) }
+                    ) {
+                        Box(modifier = Modifier.padding(top = 14.dp)) {
+                            UserAvatar(u.displayName, u.photoUri, size = 54.dp, showOnlineBadge = true)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = u.displayName.substringBefore(" "),
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -510,6 +604,47 @@ private fun ChatListTab(
                 }
             }
         }
+    }
+
+    if (showInviteSheet) {
+        InviteContactsSheet(
+            myUsername = currentUser?.username.orEmpty().ifBlank { "chatvibe" },
+            myDisplayName = currentUser?.displayName.orEmpty(),
+            onDismiss = { showInviteSheet = false },
+            onShowMessage = onShowMessage
+        )
+    }
+
+    if (showNoteDialog) {
+        AlertDialog(
+            onDismissRequest = { showNoteDialog = false },
+            title = { Text("Share a Note") },
+            text = {
+                OutlinedTextField(
+                    value = noteDraft,
+                    onValueChange = { noteDraft = it.take(60) },
+                    placeholder = { Text("Abhi kya mood hai? (max 60 chars)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("chat_note_input")
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onUpdateUserNote(noteDraft)
+                    showNoteDialog = false
+                }) {
+                    Text("Save Note")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    onUpdateUserNote("")
+                    showNoteDialog = false
+                }) {
+                    Text("Clear")
+                }
+            }
+        )
     }
 }
 

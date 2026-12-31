@@ -8,11 +8,13 @@ import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import com.example.data.reels.ApiResponseCache
 import com.example.data.reels.NetworkMonitor
+import com.example.data.reels.ReelVideoCacheManager
 import java.io.File
 
 /**
  * Custom Application configuring aggressive Coil memory/disk caching and initializing
- * our lightweight network monitor & API cache so the app stays responsive on slow networks.
+ * our lightweight network monitor, API cache & disk video cache so the app stays responsive
+ * on slow networks and plays cached Reels offline.
  */
 class ChatVibeApplication : Application(), ImageLoaderFactory {
 
@@ -20,6 +22,7 @@ class ChatVibeApplication : Application(), ImageLoaderFactory {
         super.onCreate()
         NetworkMonitor.init(this)
         ApiResponseCache.init(this)
+        ReelVideoCacheManager.init(this)
     }
 
     override fun newImageLoader(): ImageLoader {

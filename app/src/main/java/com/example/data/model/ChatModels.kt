@@ -385,12 +385,33 @@ data class PostLikeEntity(
     val createdAtMs: Long = System.currentTimeMillis()
 )
 
+@Entity(
+    tableName = "post_comments",
+    indices = [Index(value = ["postId", "createdAtMs"])]
+)
+data class PostCommentEntity(
+    @PrimaryKey val id: String,
+    val postId: String,
+    val authorUserId: String,
+    val text: String,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+data class PostCommentUiItem(
+    val comment: PostCommentEntity,
+    val authorName: String,
+    val authorUsername: String,
+    val authorPhotoUri: String?,
+    val isMine: Boolean = false
+)
+
 data class PostUiItem(
     val post: PostEntity,
     val authorName: String,
     val authorUsername: String,
     val authorPhotoUri: String?,
     val likeCount: Int = 0,
+    val commentCount: Int = 0,
     val isLikedByMe: Boolean = false,
     val isMine: Boolean = false,
     val location: String = "",

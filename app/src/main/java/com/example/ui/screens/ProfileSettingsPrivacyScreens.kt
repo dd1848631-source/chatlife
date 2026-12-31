@@ -85,10 +85,15 @@ import com.example.ui.components.LanguagePickerSheet
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.formatConversationTime
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.DataSaverOn
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import com.example.data.reels.ReelVideoCacheManager
+import com.example.ui.components.InviteContactsSheet
 import com.example.ui.i18n.LocalStrings
 import com.example.update.AppUpdateUiState
 import com.example.update.parseGitHubRepoSlug
@@ -115,11 +120,18 @@ fun SettingsScreen(
     archivedStoriesCount: Int = 0,
     watchHistoryCount: Int = 0,
     premium: com.example.data.model.PremiumSettings = com.example.data.model.PremiumSettings(),
-    onOpenPremium: () -> Unit = {}
+    onOpenPremium: () -> Unit = {},
+    dataSaverEnabled: Boolean = false,
+    onToggleDataSaver: (Boolean) -> Unit = {},
+    currentUsername: String = "chatvibe",
+    currentDisplayName: String = "",
+    onShowMessage: (String) -> Unit = {}
 ) {
     val strings = LocalStrings.current
     var showLanguagePicker by remember { mutableStateOf(false) }
+    var showInviteSheet by remember { mutableStateOf(false) }
     var repoDraft by remember(githubUpdateRepo) { mutableStateOf(githubUpdateRepo) }
+    val videoCacheBytes by ReelVideoCacheManager.cacheSizeBytes.collectAsStateWithLifecycle()
     BackHandler(onBack = onBack)
 
     Column(
@@ -433,10 +445,57 @@ fun SettingsScreen(
                 }
             }
 
-            // Story Archive & Watch History
+            // Data Saver & Offline Video Cache
+            item {
+                Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.DataSaverOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Network & Offline Reels", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Network band hone par bhi 2–3 cached Reels chalengi",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        SwitchRow("Data Saver (Kam Data Mode)", dataSaverEnabled, onToggleDataSaver)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Offline Reel Cache: ${ReelVideoCacheManager.formatBytes(videoCacheBytes)}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    ReelVideoCacheManager.clearCache()
+                                    onShowMessage("Offline video cache cleared!")
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("clear_video_cache_button")
+                            ) {
+                                Text("Clear")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Story Archive, Watch History & Invite Friends
             item {
                 Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface) {
                     Column {
+                        MenuRowItem(
+                            Icons.Rounded.PersonAdd,
+                            "Invite Friends & Contacts",
+                            onClick = { showInviteSheet = true }
+                        )
                         MenuRowItem(
                             Icons.Rounded.Archive,
                             "Story Archive ($archivedStoriesCount)",
@@ -473,6 +532,15 @@ fun SettingsScreen(
                 showLanguagePicker = false
             },
             onDismiss = { showLanguagePicker = false }
+        )
+    }
+
+    if (showInviteSheet) {
+        InviteContactsSheet(
+            myUsername = currentUsername,
+            myDisplayName = currentDisplayName,
+            onDismiss = { showInviteSheet = false },
+            onShowMessage = onShowMessage
         )
     }
 }

@@ -59,19 +59,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.AppLanguage
 import com.example.ui.components.LanguagePickerSheet
+import com.example.ui.components.PremiumGoldBrush
 import com.example.ui.i18n.LocalStrings
 import kotlinx.coroutines.delay
+import java.io.File
 
 @Composable
 fun SplashScreen(
+    customBrandIconPath: String? = null,
     onFinished: () -> Unit
 ) {
     val strings = LocalStrings.current
     val scale = remember { Animatable(0.72f) }
     val alpha = remember { Animatable(0f) }
+    val customIconFile = remember(customBrandIconPath) {
+        customBrandIconPath?.takeIf { it.isNotBlank() }?.let { File(it).takeIf { f -> f.exists() && f.length() > 0L } }
+    }
 
     LaunchedEffect(Unit) {
         scale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow))
@@ -96,14 +103,34 @@ fun SplashScreen(
                 .scale(scale.value)
                 .padding(32.dp)
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.ic_chatvibe_logo_1797772211464),
-                contentDescription = strings.appName,
-                modifier = Modifier
-                    .size(116.dp)
-                    .clip(RoundedCornerShape(32.dp)),
-                contentScale = ContentScale.Crop
-            )
+            if (customIconFile != null) {
+                Box(
+                    modifier = Modifier
+                        .size(124.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(PremiumGoldBrush)
+                        .padding(4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AsyncImage(
+                        model = customIconFile,
+                        contentDescription = strings.appName,
+                        modifier = Modifier
+                            .size(116.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+            } else {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_chatvibe_logo_1797772211464),
+                    contentDescription = strings.appName,
+                    modifier = Modifier
+                        .size(116.dp)
+                        .clip(RoundedCornerShape(32.dp)),
+                    contentScale = ContentScale.Crop
+                )
+            }
             Spacer(Modifier.height(22.dp))
             Text(
                 text = strings.appName,

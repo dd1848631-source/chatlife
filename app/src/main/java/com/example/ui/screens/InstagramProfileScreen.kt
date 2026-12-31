@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -96,6 +97,8 @@ import com.example.data.model.ReelUiItem
 import com.example.data.reels.ReelSong
 import com.example.data.reels.SongCatalog
 import com.example.data.reels.SongClipSelection
+import com.example.data.model.StoryUiItem
+import com.example.ui.components.InviteContactsSheet
 import com.example.ui.components.PremiumGoldBadge
 import com.example.ui.components.PremiumGoldBrush
 import com.example.ui.components.SongPlayerState
@@ -143,7 +146,10 @@ fun ProfileScreenContent(
     onOpenPrivacy: () -> Unit,
     onLogout: () -> Unit,
     premium: PremiumSettings = PremiumSettings(),
-    onOpenPremium: () -> Unit = {}
+    onOpenPremium: () -> Unit = {},
+    archivedStories: List<StoryUiItem> = emptyList(),
+    onOpenStoryArchive: () -> Unit = {},
+    onShowMessage: (String) -> Unit = {}
 ) {
     val strings = LocalStrings.current
     val context = LocalContext.current
@@ -160,6 +166,7 @@ fun ProfileScreenContent(
     var activePostViewer by remember { mutableStateOf<PostUiItem?>(null) }
     var activeReelViewer by remember { mutableStateOf<ReelUiItem?>(null) }
     var activeSongDetail by remember { mutableStateOf<ReelSong?>(null) }
+    var showInviteSheet by remember { mutableStateOf(false) }
 
     val myPosts = remember(posts) { posts.filter { it.isMine } }
     val myReels = remember(allReels) { allReels.filter { it.isMine } }
@@ -472,12 +479,80 @@ fun ProfileScreenContent(
                         Text("Share profile", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     OutlinedButton(
+                        onClick = { showInviteSheet = true },
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.width(48.dp).height(48.dp).testTag("profile_invite_button")
+                    ) {
+                        Icon(Icons.Rounded.PersonAdd, contentDescription = "Invite friends")
+                    }
+                    OutlinedButton(
                         onClick = { showCreateMenu = true },
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(0.dp),
                         modifier = Modifier.width(48.dp).height(48.dp)
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = "Create post or reel")
+                    }
+                }
+            }
+        }
+
+        // Instagram-style Story Highlights / Archive circle row
+        item {
+            Spacer(Modifier.height(10.dp))
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                item(key = "highlight_add") {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.width(64.dp).clickable { onOpenStoryArchive() }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(58.dp)
+                                .clip(CircleShape)
+                                .border(1.5.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "Highlights archive", tint = MaterialTheme.colorScheme.onBackground)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text("Archive", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                items(archivedStories.take(8), key = { "hl_${it.story.id}" }) { storyItem ->
+                    val model = remember(storyItem.story.imagePath) {
+                        if (storyItem.story.imagePath.startsWith("http")) storyItem.story.imagePath
+                        else File(storyItem.story.imagePath)
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.width(64.dp).clickable { onOpenStoryArchive() }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(58.dp)
+                                .clip(CircleShape)
+                                .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f), CircleShape)
+                                .padding(3.dp)
+                        ) {
+                            AsyncImage(
+                                model = model,
+                                contentDescription = storyItem.story.caption.ifBlank { "Highlight" },
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize().clip(CircleShape)
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = storyItem.story.caption.ifBlank { "Story" },
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -757,6 +832,15 @@ fun ProfileScreenContent(
                 preselectedSongForReel = null
                 activeTab = ProfileGridTab.REELS
             }
+        )
+    }
+
+    if (showInviteSheet) {
+        InviteContactsSheet(
+            myUsername = user?.username.orEmpty().ifBlank { "chatvibe" },
+            myDisplayName = user?.displayName.orEmpty(),
+            onDismiss = { showInviteSheet = false },
+            onShowMessage = onShowMessage
         )
     }
 

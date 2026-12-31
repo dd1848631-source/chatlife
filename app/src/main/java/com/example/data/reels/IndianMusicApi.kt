@@ -204,10 +204,11 @@ object IndianMusicApi {
         val rng = Random(sessionSeed xor (refreshToken.toLong() * 0x517CC1B727220A95L))
         val variants = reelQueryVariants[category.id].orEmpty().ifEmpty { listOf(category.query) }
         val shuffledQueries = variants.shuffled(rng)
-        // Fetch 2 different Indian queries for variety on normal networks, 1 on slow networks
-        val queryCount = if (category.id == "trending" && !NetworkMonitor.isSlowNetwork()) 2 else 1
+        // Fetch 2 different Indian queries for variety on normal networks, 1 on slow networks or Data Saver mode
+        val queryCount = if (category.id == "trending" && !NetworkMonitor.isSlowNetwork() && !ReelVideoCacheManager.isDataSaverEnabled) 2 else 1
         val chosenQueries = shuffledQueries.take(queryCount)
-        val perQueryLimit = if (queryCount == 2) (limit / 2 + 4).coerceAtLeast(10) else limit
+        val perQueryLimit = if (ReelVideoCacheManager.isDataSaverEnabled) limit.coerceAtMost(10)
+        else if (queryCount == 2) (limit / 2 + 4).coerceAtLeast(10) else limit
 
         val deferredLists = chosenQueries.mapIndexed { idx, q ->
             val offset = if (refreshToken == 0 && idx == 0) {

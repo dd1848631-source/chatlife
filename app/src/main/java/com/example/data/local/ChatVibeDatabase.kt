@@ -11,6 +11,7 @@ import com.example.data.model.ConversationEntity
 import com.example.data.model.ConversationMemberEntity
 import com.example.data.model.MessageEntity
 import com.example.data.model.MessageReactionEntity
+import com.example.data.model.PostCommentEntity
 import com.example.data.model.PostEntity
 import com.example.data.model.PostLikeEntity
 import com.example.data.model.ReelCommentEntity
@@ -35,10 +36,11 @@ import com.example.data.model.WatchHistoryEntity
         ReelCommentEntity::class,
         PostEntity::class,
         PostLikeEntity::class,
+        PostCommentEntity::class,
         StoryEntity::class,
         WatchHistoryEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class ChatVibeDatabase : RoomDatabase() {
@@ -180,13 +182,33 @@ abstract class ChatVibeDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `post_comments` (
+                        `id` TEXT NOT NULL,
+                        `postId` TEXT NOT NULL,
+                        `authorUserId` TEXT NOT NULL,
+                        `text` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_post_comments_postId_createdAtMs` ON `post_comments` (`postId`, `createdAtMs`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): ChatVibeDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     ChatVibeDatabase::class.java,
                     "chatvibe_local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build().also { INSTANCE = it }
             }
         }
     }

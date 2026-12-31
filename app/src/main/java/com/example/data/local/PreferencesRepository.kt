@@ -82,6 +82,9 @@ class PreferencesRepository(private val context: Context) {
         val PREMIUM_GOLD_RING = booleanPreferencesKey("premium_gold_ring")
         val PREMIUM_HD_AUDIO = booleanPreferencesKey("premium_hd_audio")
         val PREMIUM_STEALTH_PRIVACY = booleanPreferencesKey("premium_stealth_privacy")
+
+        val DATA_SAVER_ENABLED = booleanPreferencesKey("data_saver_enabled")
+        val USER_NOTE_TEXT = stringPreferencesKey("user_note_text")
     }
 
     val currentUserId: Flow<String?> = context.chatVibeDataStore.data.map { it[Keys.CURRENT_USER_ID] }
@@ -200,6 +203,14 @@ class PreferencesRepository(private val context: Context) {
             hdAudioBoost = prefs[Keys.PREMIUM_HD_AUDIO] ?: true,
             stealthPrivacy = prefs[Keys.PREMIUM_STEALTH_PRIVACY] ?: false
         )
+    }
+
+    val dataSaverEnabled: Flow<Boolean> = context.chatVibeDataStore.data.map { prefs ->
+        prefs[Keys.DATA_SAVER_ENABLED] ?: false
+    }
+
+    val userNoteText: Flow<String> = context.chatVibeDataStore.data.map { prefs ->
+        prefs[Keys.USER_NOTE_TEXT] ?: ""
     }
 
     suspend fun setSongClipsJson(json: String) {
@@ -439,6 +450,18 @@ class PreferencesRepository(private val context: Context) {
                 prefs[Keys.SHOW_LAST_SEEN] = true
                 prefs[Keys.READ_RECEIPTS] = true
             }
+        }
+    }
+
+    suspend fun setDataSaverEnabled(enabled: Boolean) {
+        context.chatVibeDataStore.edit { prefs ->
+            prefs[Keys.DATA_SAVER_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setUserNoteText(note: String) {
+        context.chatVibeDataStore.edit { prefs ->
+            prefs[Keys.USER_NOTE_TEXT] = note.trim().take(60)
         }
     }
 }
