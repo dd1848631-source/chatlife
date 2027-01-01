@@ -30,46 +30,183 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Restore permanent release keystore from GitHub Secrets
+      - name: Restore or create permanent release keystore
         id: release_keystore
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'main' }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
         shell: bash
         run: |
           set -euo pipefail
-          MISSING=()
-          [[ -z "${RELEASE_KEYSTORE_BASE64:-}" ]] && MISSING+=("RELEASE_KEYSTORE_BASE64")
-          [[ -z "${RELEASE_STORE_PASSWORD:-}" ]] && MISSING+=("RELEASE_STORE_PASSWORD")
-          [[ -z "${RELEASE_KEY_PASSWORD:-}" ]] && MISSING+=("RELEASE_KEY_PASSWORD")
-
-          if (( ${#MISSING[@]} > 0 )); then
-            echo "::error::Missing required GitHub Secrets for signed Release APK: ${MISSING[*]}. Add them under Repo Settings -> Secrets and variables -> Actions. Generate your permanent keystore ONCE locally with: keytool -genkeypair -v -keystore my-upload-key.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload"
+          if [[ -z "${JAVA_HOME:-}" || ! -x "${JAVA_HOME}/bin/keytool" ]]; then
+            echo "::error::keytool not found in configured Java 17 installation (JAVA_HOME)."
             exit 1
           fi
 
-          python3 - <<'PY'
+          # Use GitHub Secret passwords if configured; otherwise fall back to the requested default.
+          STORE_PASS="${RELEASE_STORE_PASSWORD:-android123}"
+          KEY_PASS="${RELEASE_KEY_PASSWORD:-$STORE_PASS}"
+
+          if [[ -z "${RELEASE_STORE_PASSWORD:-}" ]]; then
+            echo "::warning::RELEASE_STORE_PASSWORD secret not set; using fallback password. For public repos and store releases, move passwords & keystore into GitHub Secrets."
+          fi
+
+          STATUS="$(python3 - <<'PY'
+          import os, pathlib
+          secret_b64 = os.environ.get("RELEASE_KEYSTORE_BASE64", "")
+          repo_b64_path = pathlib.Path("release.keystore.base64")
+          if secret_b64.strip():
+              print("secret")
+          elif repo_b64_path.is_file() and repo_b64_path.stat().st_size > 0:
+              print("repo")
+          else:
+              print("missing")
+          PY
+          )"
+
+          KS_FILE="${GITHUB_WORKSPACE}/release.keystore"
+          rm -f "$KS_FILE"
+
+          if [[ "$STATUS" == "secret" || "$STATUS" == "repo" ]]; then
+            python3 - <<'PY'
           import base64, os, pathlib
 
-          raw = os.environ["RELEASE_KEYSTORE_BASE64"]
+          secret_b64 = os.environ.get("RELEASE_KEYSTORE_BASE64", "")
+          repo_b64_path = pathlib.Path("release.keystore.base64")
+          target = pathlib.Path(os.environ["GITHUB_WORKSPACE"]) / "release.keystore"
+          out_path = os.environ.get("GITHUB_OUTPUT")
+
+          if secret_b64.strip():
+              raw = secret_b64
+              source = "GitHub Secret (RELEASE_KEYSTORE_BASE64)"
+          else:
+              raw = repo_b64_path.read_text(encoding="utf-8")
+              source = "Repository file (release.keystore.base64)"
+
           cleaned = "".join(raw.split())
           try:
               data = base64.b64decode(cleaned, validate=True)
           except Exception as exc:
-              raise SystemExit(f"::error::RELEASE_KEYSTORE_BASE64 is not valid base64: {exc}")
+              raise SystemExit(f"::error::Failed to base64-decode keystore from {source}: {exc}")
 
           if not data:
-              raise SystemExit("::error::Decoded release keystore is empty.")
+              raise SystemExit(f"::error::Decoded keystore from {source} is empty.")
 
-          ks_path = pathlib.Path("my-upload-key.jks")
-          ks_path.write_bytes(data)
-          os.chmod(ks_path, 0o600)
-          print(f"::notice::Restored release keystore ({len(data)} bytes).")
+          target.write_bytes(data)
+          os.chmod(target, 0o600)
+          print(f"::notice::Restored permanent release keystore from {source} ({len(data)} bytes).")
+
+          if out_path:
+              with open(out_path, "a", encoding="utf-8") as f:
+                  f.write(f"source={source}\n")
+          PY
+          else
+            echo "::warning::RELEASE_KEYSTORE_BASE64 secret and release.keystore.base64 not found. Generating permanent release.keystore (alias: upload) and committing release.keystore.base64 to repository root."
+            "${JAVA_HOME}/bin/keytool" -genkeypair \
+              -v \
+              -keystore "$KS_FILE" \
+              -storepass "$STORE_PASS" \
+              -alias upload \
+              -keypass "$KEY_PASS" \
+              -dname "CN=ChatVibe,O=ChatVibe,C=IN" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 >/dev/null
+            chmod 600 "$KS_FILE"
+
+            python3 - <<'PY'
+          import base64, os, pathlib
+
+          ks_path = pathlib.Path(os.environ["GITHUB_WORKSPACE"]) / "release.keystore"
+          ks_bytes = ks_path.read_bytes()
+          if not ks_bytes:
+              raise SystemExit("::error::Generated release.keystore is empty.")
+
+          b64_str = base64.b64encode(ks_bytes).decode("ascii")
+          pathlib.Path("release.keystore.base64").write_text(b64_str + "\n", encoding="utf-8")
+          print(f"::notice::Saved release.keystore.base64 ({len(b64_str)} base64 chars).")
+
+          out_path = os.environ.get("GITHUB_OUTPUT")
+          if out_path:
+              with open(out_path, "a", encoding="utf-8") as f:
+                  f.write("source=Auto-generated & saved to repo (release.keystore.base64)\n")
           PY
 
-          KEYSTORE_INFO="$("${JAVA_HOME}/bin/keytool" -list -v -keystore "./my-upload-key.jks" -storepass "$RELEASE_STORE_PASSWORD" -alias upload 2>&1)" || {
-            echo "::error::Failed to verify my-upload-key.jks with alias 'upload' and RELEASE_STORE_PASSWORD."
+            # Determine target branch (current branch on workflow_dispatch, default branch on tag push)
+            if [[ "${REF_TYPE:-branch}" == "branch" ]]; then
+              PUSH_BRANCH="${REF_NAME:-$DEFAULT_BRANCH}"
+            else
+              PUSH_BRANCH="${DEFAULT_BRANCH:-main}"
+            fi
+
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+            TMP_B64="$(mktemp)"
+            cp release.keystore.base64 "$TMP_B64"
+
+            if git fetch origin "$PUSH_BRANCH" >/dev/null 2>&1; then
+              if git show "origin/${PUSH_BRANCH}:release.keystore.base64" >/dev/null 2>&1; then
+                echo "::warning::release.keystore.base64 already exists on origin/${PUSH_BRANCH}; using the remote copy for consistency."
+                git show "origin/${PUSH_BRANCH}:release.keystore.base64" > release.keystore.base64
+                python3 - <<'PY'
+          import base64, os, pathlib
+          raw = pathlib.Path("release.keystore.base64").read_text(encoding="utf-8")
+          data = base64.b64decode("".join(raw.split()), validate=True)
+          ks_path = pathlib.Path(os.environ["GITHUB_WORKSPACE"]) / "release.keystore"
+          ks_path.write_bytes(data)
+          os.chmod(ks_path, 0o600)
+          PY
+              else
+                ORIG_HEAD="$(git rev-parse HEAD)"
+                if [[ "${REF_TYPE:-branch}" == "branch" ]]; then
+                  git add -- release.keystore.base64
+                  if ! git diff --cached --quiet; then
+                    git commit -m "chore(ci): save permanent release.keystore.base64 [skip ci]"
+                    git rebase "origin/${PUSH_BRANCH}" || git rebase --abort || true
+                    if git push origin "HEAD:${PUSH_BRANCH}"; then
+                      echo "::notice::Committed and pushed release.keystore.base64 to origin/${PUSH_BRANCH}."
+                    else
+                      echo "::warning::Could not push release.keystore.base64 to origin/${PUSH_BRANCH}. Check branch protection or workflow write permissions."
+                    fi
+                  fi
+                else
+                  # Triggered by a tag (detached HEAD): commit onto a temp branch based on origin/${PUSH_BRANCH}
+                  git checkout -B ci-save-release-keystore "origin/${PUSH_BRANCH}" >/dev/null 2>&1
+                  cp "$TMP_B64" release.keystore.base64
+                  git add -- release.keystore.base64
+                  if ! git diff --cached --quiet; then
+                    git commit -m "chore(ci): save permanent release.keystore.base64 [skip ci]"
+                    if git push origin "HEAD:${PUSH_BRANCH}"; then
+                      echo "::notice::Committed and pushed release.keystore.base64 to origin/${PUSH_BRANCH}."
+                    else
+                      echo "::warning::Could not push release.keystore.base64 to origin/${PUSH_BRANCH}. Check branch protection or workflow write permissions."
+                    fi
+                  fi
+                  git checkout --detach "$ORIG_HEAD" >/dev/null 2>&1
+                fi
+              fi
+            else
+              git add -- release.keystore.base64
+              if ! git diff --cached --quiet; then
+                git commit -m "chore(ci): save permanent release.keystore.base64 [skip ci]"
+                if git push origin "HEAD:${PUSH_BRANCH}"; then
+                  echo "::notice::Committed and pushed release.keystore.base64 to origin/${PUSH_BRANCH}."
+                else
+                  echo "::warning::Could not push release.keystore.base64 to origin/${PUSH_BRANCH}. Check branch protection or workflow write permissions."
+                fi
+              fi
+            fi
+            rm -f "$TMP_B64"
+          fi
+
+          KEYSTORE_INFO="$("${JAVA_HOME}/bin/keytool" -list -v -keystore "$KS_FILE" -storepass "$STORE_PASS" -alias upload 2>&1)" || {
+            echo "::error::Failed to verify release.keystore with alias 'upload' and configured password."
+            echo "$KEYSTORE_INFO"
             exit 1
           }
 
@@ -78,6 +215,14 @@ jobs:
             echo "::error::Could not extract SHA-256 fingerprint from release keystore."
             exit 1
           fi
+
+          # Export signing env vars to the Gradle build step without echoing password values
+          {
+            echo "KEYSTORE_PATH=${KS_FILE}"
+            echo "STORE_PASSWORD=${STORE_PASS}"
+            echo "KEY_PASSWORD=${KEY_PASS}"
+          } >> "$GITHUB_ENV"
+
           echo "cert_sha256=${CERT_SHA256}" >> "$GITHUB_OUTPUT"
           echo "::notice::Release signing certificate SHA-256: ${CERT_SHA256}"
 
@@ -108,7 +253,7 @@ jobs:
               env_path.write_text(f"ZEGOCLOUD_APP_ID={app_id}\nZEGOCLOUD_APP_SIGN={app_sign}\n", encoding="utf-8")
               os.chmod(env_path, 0o600)
               configured = "true"
-              print(f"::notice::ZegoCloud secrets injected into .env for release build.")
+              print("::notice::ZegoCloud secrets injected into .env for release build.")
           else:
               if env_path.exists():
                   env_path.unlink()
@@ -122,10 +267,6 @@ jobs:
           PY
 
       - name: Build signed Release APK
-        env:
-          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
-          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
@@ -136,7 +277,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          rm -f .env app/.env my-upload-key.jks
+          rm -f .env app/.env release.keystore my-upload-key.jks
 
       - name: Verify signed Release APK
         id: verify_apk
@@ -185,6 +326,7 @@ jobs:
           ASSET_PATH: ${{ steps.verify_apk.outputs.asset_path }}
           APP_VERSION_NAME: ${{ steps.verify_apk.outputs.app_version_name }}
           APP_VERSION_CODE: ${{ steps.verify_apk.outputs.app_version_code }}
+          KEYSTORE_SOURCE: ${{ steps.release_keystore.outputs.source }}
           CERT_SHA256: ${{ steps.release_keystore.outputs.cert_sha256 }}
         shell: bash
         run: |
@@ -197,6 +339,7 @@ jobs:
 
           - **Version:** ${APP_VERSION_NAME} (versionCode ${APP_VERSION_CODE})
           - **Build type:** Release (non-debuggable)
+          - **Signing source:** ${KEYSTORE_SOURCE:-unknown}
           - **Signing SHA-256:** \`${CERT_SHA256:-unknown}\`
           - **Note:** Amazon Appstore & Google Play review \`REQUEST_INSTALL_PACKAGES\`; keep it only if you distribute outside those stores.
           EOF
@@ -207,3 +350,20 @@ jobs:
           else
             gh release create "$RELEASE_TAG" "$ASSET_PATH" --title "$RELEASE_TITLE" --target "$GITHUB_SHA" --notes-file "$NOTES_FILE" --latest=false
           fi
+
+      - name: Write build summary
+        if: always()
+        env:
+          KEYSTORE_SOURCE: ${{ steps.release_keystore.outputs.source }}
+          CERT_SHA256: ${{ steps.release_keystore.outputs.cert_sha256 }}
+          ASSET_NAME: ${{ steps.verify_apk.outputs.asset_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "## Store Release APK Build Summary"
+            echo ""
+            echo "- **APK Asset:** \`${ASSET_NAME:-unavailable}\`"
+            echo "- **Signing Source:** ${KEYSTORE_SOURCE:-unknown}"
+            echo "- **Signing SHA-256:** \`${CERT_SHA256:-unknown}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
